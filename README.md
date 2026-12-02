@@ -1,252 +1,102 @@
-<div align="center">
+<p align="center"><img src="public/logos/logo.png" alt="墨枢图标" width="88"></p>
 
-# 墨枢 MoShu — AI 长篇小说创作 IDE
+# 墨枢 MoShu
 
-**基于开源项目 [Vela](https://github.com/zhangzhuowei/vela) 深度二次开发的 AI 小说创作 IDE。**
+**一个面向长篇小说创作的本地优先桌面工作台。** 管理同一本书的设定、角色、时间线、章纲和多个正文版本，从场景拆解一路做到起草、审稿和定稿。你可以自己写，也可以为一章选择标准写手或人格作者。
 
-**An AI novel-writing IDE forked from Vela and heavily modified, released under GPL-3.0.**
+[English](README_EN.md) · [Русский](README_RU.md) · [发行页面](https://github.com/Huasirf/moshu/releases)
 
-[![React](https://img.shields.io/badge/React-18-blue.svg)](https://reactjs.org/)
-[![Electron](https://img.shields.io/badge/Electron-Latest-black.svg)](https://www.electronjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6.svg)](https://www.typescriptlang.org/)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-yellow.svg)](https://opensource.org/licenses/GPL-3.0)
+## 界面预览
 
-[🚀 安装与使用 / Installation](#-安装与使用--installation) • [✨ 核心特性 / Features](#-核心特性--key-features) • [🏗️ 技术架构 / Tech Stack](#%EF%B8%8F-技术架构--tech-stack)
+以下图片来自墨枢桌面应用，使用虚构演示项目《潮汐邮局》。
 
-</div>
+### 写作工作台
 
-> 💡 **模型渠道**：本项目支持任意 OpenAI 兼容接口，可在「模型配置」中填入自定义 `Base URL` + `API Key` 使用。
+在同一个页面阅读或编辑正文、切换章节、查看版本。在右侧打开本章资料，对照章纲、素材、规则或审稿报告，在底部把任务交给 AI。
 
----
+![墨枢写作工作台，左侧是章节，中央是《潮汐邮局》正文，右侧是本章资料](docs/screenshots/writing-workbench.webp)
 
-> ### 📌 关于本仓库 / About This Repository
->
-> **墨枢 MoShu** 是 [Vela](https://github.com/zhangzhuowei/vela)（AI 小说创作 IDE）的深度二次开发版本，依照 **GPL-3.0** 协议继续开源。
->
-> **完整署名链 / Attribution chain：**
-> 1. **原始项目**：[heider-x/vela](https://github.com/heider-x/vela) — 由 **heider-x** 创建并持有版权；
-> 2. **直接上游**：[zhangzhuowei/vela](https://github.com/zhangzhuowei/vela) — 本人二次开发所基于的修改版；
-> 3. **本仓库**：Huasirf/moshu — 在 2 的基础上继续修改，改名「墨枢 MoShu」。
->
-> **本仓库相对上游的改动（由本仓库维护者完成）：**
->
-> - **新增时间线模块**：跨章节事件与时序一致性管理
-> - **新增规则参考区**：设定约束的集中管理与检索
-> - **新增素材库**：参考素材的结构化沉淀与召回
-> - **多模型 provider 增强**：Anthropic / Gemini / OpenAI 适配与模型管理
-> - **检索增强**：LanceDB 向量检索、章节检索与设定库（canon）管理优化
-> - **MCP 与安全**：MCP 服务启动与权限审批、路径守卫、数据库自动备份、窗口关闭保护
-> - **工程质量**：为新增与改写模块补齐单元测试（Vitest）并接入 CI
->
-> 上游既有功能（世界观设定、大纲细纲、起草、重写/精修/审阅三重管线、本地 RAG、多模型 BYOK、MCP 协议等）版权归原作者及各贡献者所有，本仓库在其基础上修改。
->
-> 本项目不提供募捐入口；如支持原项目，请前往 [heider-x/vela](https://github.com/heider-x/vela)。
->
-> 原 Vela 的发行版与更新请见上游仓库 [zhangzhuowei/vela/releases](https://github.com/zhangzhuowei/vela/releases)。
+### 章节蓝图
 
----
+先写清章节目标和关键事件，再把场景拆成节拍。每个节拍可以记录视角、读者此时能知道的行动和预计篇幅。素材卡可以保存事件全貌，写作时使用章纲为当前场景明确选出的摘录。
 
-> **Vela** 是一款开源、隐私优先、本地优先的 AI 写作 IDE，专为**长篇小说创作 (Novel Writing)**、**网文写手 (Web Fiction)**与**创意写作 (Creative Writing)** 而生。它将大语言模型驱动的全流程工作流（大纲生成、章节起草、智能重写、自动审阅）与本地 RAG 知识库深度融合，为作者提供 IDE 级别的沉浸式创作体验——所有数据和模型调用都运行在您自己的计算机上，使用您自己的 API Key (BYOK)。
+![《潮汐邮局》的章节蓝图和场景节拍](docs/screenshots/chapter-plan.webp)
 
-<!-- SEO: Vela is an open-source, privacy-first, local-first AI writing IDE purpose-built for novel writing, fiction writing, web novel creation, and long-form creative writing. It deeply integrates LLM-powered workflows with a local RAG knowledge base, giving authors an IDE-level creative experience — all running on your own machine with your own API keys (BYOK). -->
+### 人格作者
 
----
+在写作核心中打开人格作者工作台。这里汇总作者对话、阅读、写作课程、作品和记忆，还可以检查作者活动以及配置联网和模型权限。
 
-## 🎨 界面预览 / Screenshots
-
-|<img src="public/screenshot/1.png" width="800" alt="Vela AI Novel Writing IDE - Main Editor Interface"/>|
-|:---:|
-|*沉浸式写作空间：编辑器 + AI 助手并排布局，支持 JetBrains/VSCode 级窗口管理*|
-|*Immersive writing workspace with side-by-side AI panel, IDE-grade window management*|
-
-|<img src="public/screenshot/2.png" width="800" alt="Vela AI Writing Workflow - Outline and Chapter Generation"/>|
-|:---:|
-|*全自动小说创作工作流：从世界观到正文的端到端 AI 管线*|
-|*End-to-end AI novel writing pipeline: from worldbuilding to chapter generation*|
+![墨枢人格作者工作台](docs/screenshots/author-studio.webp)
 
 <details>
-<summary><b>点击查看更多截图 / More Screenshots 📸</b></summary>
-<br>
+<summary>查看人格作者的写作练习</summary>
 
-<img src="public/screenshot/3.png" width="800" alt="Vela AI Writer - Character Management and World Building"/>
-<br/><br/>
-<img src="public/screenshot/4.png" width="800" alt="Vela Novel IDE - AI Rewrite and Refinement Pipeline"/>
-<br/><br/>
-<img src="public/screenshot/5.png" width="800" alt="Vela Writing Tool - Local RAG Knowledge Base Search"/>
-<br/><br/>
-<img src="public/screenshot/6.png" width="800" alt="Vela Creative Writing IDE - Dark Theme Full View"/>
+课程页把课内练习、迁移题、提交历史和反馈放在一起，可以按人物对白、文风等具体技法练习。
+
+![人格作者写作课程的练习任务和反馈区](docs/screenshots/author-learning.webp)
 
 </details>
 
----
+## 从章纲到定稿
 
-## ✨ 核心特性 / Key Features
+| 任务 | 墨枢中的操作 |
+| --- | --- |
+| 整理长篇资料 | 管理世界观、规则、人物、素材、时间线和伏笔。将当前章需要的条目集中在检查器，知识库支持全文和向量检索。 |
+| 规划章节 | 记录本章目标、事件和悬念，再设置场景、视角和节拍。也可以先做剧情试演，比较方案后再调整章纲。 |
+| 起草和改稿 | 按章纲起草一章或一组章节。可以选中一段做替换、前插或后插，也可以预览针对已有草稿的扩写。 |
+| 审稿和采纳 | 查看连贯性、规则和文风等审稿意见。通过候选稿、修订预览和版本比较决定要采纳的内容，再定稿。 |
 
-Vela is not just another chat-based text editor — it is a **production-grade novel writing engine** that deeply integrates LLM capabilities, long-context retrieval (RAG), and automated pipelines for fiction authoring.
+[创作工作流](docs/AUTHORING_WORKFLOWS.md) · [时间线与规则参考](docs/TIMELINE_RULES_GUIDE.md)
 
-Vela 不是又一个带对话框的文本编辑器——它是一套深度融合了**大语言模型能力、长文本上下文检索 (RAG)、自动化创作管线**的专业级小说写作引擎。
+## 人格核心怎么参与写作
 
-### 🧬 AI-Powered Novel Writing Pipeline / AI 小说创作全流程
+**标准写手**按当前作品的章纲、资料和文风起草。**内置人格作者**在同一套作品约束下，还可以使用已采纳的创作价值、技法和相关阅历。日常对话、学习与正式执笔可以指定模型。一本书可以固定作者快照，也能选择跟随同一培养分支的成长。人格草稿会记录写手来源和快照，便于在草稿箱对照版本。
 
-| 能力 / Capability | 说明 / Description |
-|---|---|
-| 🌍 世界观与设定管理 (Worldbuilding) | 自定义全局世界观背景、核心剧情主轴、角色人设档案（含跨章节动态状态追踪） |
-| 📋 自动大纲与细纲生成 (Auto Outline) | AI 一键生成「结构骨架 → 章节细纲 → 场景/情绪/节奏段落要求」，支持三幕式、英雄之旅等多种叙事结构 |
-| ✍️ 流式章节正文生成 (Chapter Drafting) | 单章流式打字机生成，精准响应前文上下文与预设提纲，随时可中止 |
-| 🔄 AI 智能重写 (Rewrite) | 支持选中段落局部重写或整章全局重写，保持人设与剧情一致性 |
-| ✨ 语病与错别字精修 (Refine) | AI 自动检测语法错误、错别字、逻辑漏洞，输出精修建议 |
-| 📝 剧情自评审阅 (Review) | AI 以读者/编辑视角对章节进行质量自评，指出节奏、人物弧光、伏笔等问题 |
-| 🔁 三重后期管线 (Post-Process) | Rewrite → Refine → Review 三级串联闭环，确保每章高质量出稿 |
+从「写作核心 → 人格作者」配置作者，在「小说配置 → 作者核心」选择书稿使用的写手。想把人格配置保存为独立文件并单独运行，可以连接只提供正文写作接口的本机服务。
 
-### 🧠 百万字级本地知识库 / Million-Word Local RAG Knowledge Base
+[独立人格作者服务](author-core/README.md) · [独立服务的阅读笔记](author-core/READING.md)
 
-| 能力 / Capability | 说明 / Description |
-|---|---|
-| 📂 海量设定导入 (Bulk Import) | 一键导入数百万字的参考小说、世界观文档、角色设定集 |
-| 🔍 语义向量检索 (Vector Search) | 写作时根据当前章节语义自动召回最相关的设定切片 (Chunk)，告别人设崩塌与设定遗忘 |
-| 🔒 纯本地存储 (Local-Only) | 内置 SQLite + 轻量向量引擎，所有数据存储在您的本地计算机，断网依然可用 |
+## 安装和开始
 
-### 🔌 极致可扩展架构 / Extensible Architecture
-
-| 能力 / Capability | 说明 / Description |
-|---|---|
-| 🤖 自带模型 BYOK (Bring Your Own Key) | 原生兼容 OpenAI、DeepSeek、Gemini、Claude、Ollama (本地离线)、智谱 GLM 等。支持智能分流：用 DeepSeek 写大纲，用 Claude 润色，用本地模型做隐私审查 |
-| 🔗 MCP 协议 (Model Context Protocol) | 原生集成 MCP 协议，随时外挂自定义工具服务器，扩展 AI 能力边界 |
-| 📊 用量统计 (Usage Analytics) | 内置 LLM 调用量、Token 消耗、成本趋势的完整统计面板 |
-
-### 🛠️ 极客级生产力 UI / IDE-Grade Productivity UI
-
-| 能力 / Capability | 说明 / Description |
-|---|---|
-| 🖥️ 可拖拽四分屏布局 (Resizable Panels) | 文件树 + 编辑器 + AI 面板 + 底部终端，像 VSCode/JetBrains 一样灵活组合 |
-| 🌙 沉浸深色主题 (Dark Theme) | 极致优化的暗色模式，自定义悬浮标题栏与状态栏微交互 |
-| ⌨️ 快捷键体系 (Keyboard Shortcuts) | 全局快捷键：Cmd+N 新建、Cmd+O 打开、Cmd+=/- 缩放 |
-| 📦 跨平台 (Cross-Platform) | macOS (dmg) / Windows (nsis) / Linux (AppImage) |
-
----
-
-## 🚀 安装与使用 / Installation
-
-### 方式一：直接下载 / Direct Download
-
-前往 [Releases](https://github.com/zhangzhuowei/vela/releases) 下载对应操作系统的最新版本：
-
-| 平台 | 文件 |
-|---|---|
-| **Windows** | `Vela-*-setup.exe`（安装版，含快捷方式与卸载入口）<br>`Vela-*-portable.exe`（免安装单文件，启动时解压到临时目录） |
-| **macOS** (Apple Silicon) | `Vela-Mac-*-arm64-Installer.dmg` |
-| **macOS** (Intel) | `Vela-Mac-*-x64-Installer.dmg` |
-
-> **macOS 用户注意**：本项目未做 Apple 签名与公证，首次打开会提示「已损坏，无法打开」。这是 Gatekeeper 的拦截，不是文件损坏。在终端执行一次即可正常使用：
->
-> ```bash
-> xattr -cr /Applications/Vela.app
-> ```
-
-> 上游原版的发行版请见 [heider-x/vela/releases](https://github.com/heider-x/vela/releases)。
-
-### 方式二：源码构建 / Build from Source
+当前可从源码运行。安装包发布后可在墨枢发行页面获取。[GitHub Releases](https://github.com/Huasirf/moshu/releases)
 
 ```bash
-# 环境要求：Node.js >= 18, pnpm >= 8
-
-# 1. 克隆项目
-git clone https://github.com/zhangzhuowei/vela.git
-cd vela
-
-# 2. 安装依赖
-pnpm install
-
-# 3. 启动开发服务器 (含热更新)
+git clone https://github.com/Huasirf/moshu.git
+cd moshu
+pnpm install --frozen-lockfile
 pnpm dev
-
-# 4. 打包分发
-pnpm build
 ```
 
-> **Note**: 需要确保本地系统安装了构建 SQLite 的前置依赖（macOS: Xcode Command Line Tools, Windows: windows-build-tools）。
+需要 **Node.js 22** 和 **pnpm 10**。使用 `pnpm build` 为本机平台打包，输出位于 `release/`。Windows 安装包的构建步骤见仓库指南。[Windows 打包说明](docs/build/windows-release-packaging.md)
 
----
+1. 在左下角进入「设置 → 模型配置」，添加生成模型。按提供方填写模型 ID、服务地址和需要的 API Key。支持 OpenAI 兼容接口、Anthropic、Gemini 以及本机 Ollama。
+2. 新建一本书或打开已有项目，在「章节蓝图」录入章纲，选择章节后开始写作。底部输入框也可以接收「按章纲起草第 3 到 5 章」一类任务。
+3. 知识库可先用全文检索。需要向量检索时，在模型配置中单独添加嵌入模型。
 
-## ⚙️ 模型配置 / Model Configuration
+书稿、设定和草稿版本保存在本机。使用外部模型或联网资料时，当前操作需要的内容会发给所配置的服务。模型凭证由使用者自行提供。
 
-Vela 支持接入多种主流 LLM 服务商，以下是快速配置步骤：
+## 技术架构
 
-1. 打开应用 → 点击左下角 **⚙️ 设置**
-2. 进入 **「模型配置」** 页面
-3. 点击 **「新增模型」**：
-   - 选择服务商：OpenAI / DeepSeek / Gemini / Ollama / 智谱 / 自定义
-   - 填入 `API Key` 和 `Base URL`（如使用代理）
-   - 为不同任务（写作 / 润色 / Embedding 检索）指派推荐模型
-4. **开始创作！** 🎉
+| 层 | 实现 |
+| --- | --- |
+| 桌面壳与构建 | Electron 41、Vite 8、electron-builder。主进程负责项目文件、数据库和对外请求。 |
+| 写作界面 | React 19、TypeScript、Zustand、CodeMirror 6、Tailwind CSS 4、Radix UI、i18next。 |
+| 本地数据与检索 | better-sqlite3 管理项目、草稿和作者数据，LanceDB 用于向量索引。 |
+| AI 和进程通信 | 渲染进程通过 preload 与类型化 IPC 调用主进程。模型适配、上下文组装、写作工作流以及 MCP 工具按各自入口接入。 |
 
-**支持的 LLM 服务商 / Supported LLM Providers:**
+```bash
+pnpm typecheck
+pnpm lint
+node scripts/run-tests.mjs
+node --test author-core/server.test.mjs author-core/read.test.mjs author-core/blind-batch.test.mjs
+```
 
-`OpenAI` · `DeepSeek` · `Google Gemini` · `Anthropic Claude` · `Ollama (Local)` · `智谱 GLM (Zhipu)` · `MiniMax` · `SiliconFlow` · `Fluxion AI (推荐渠道)` · `Any OpenAI-compatible API`
+`scripts/run-tests.mjs` 会使用与应用一致的 Electron ABI 运行测试，适用于包含 SQLite 的用例。类型检查、Lint 和 CI 的配置见仓库工作流。[GitHub Actions](https://github.com/Huasirf/moshu/actions)
 
-> 💡 **自定义渠道**：如果没有官方 Key 或想降低成本，可在上方第 3 步中选择「自定义 / OpenAI 兼容」，填入第三方 OpenAI 兼容服务的 `Base URL` + `API Key` 即可。
+## 来源与许可
 
----
+墨枢由 Huasirf 在 zhangzhuowei/vela 的基础上开发，原始项目由 heider-x 创建。各项目的代码版权归各自作者和贡献者所有。墨枢依据 GPL-3.0 发布。[原始 Vela](https://github.com/heider-x/vela) · [直接上游](https://github.com/zhangzhuowei/vela) · [GPL-3.0](LICENSE)
 
-<span id="about-upstream"></span>
+人格作者的住所插画来自大肥鱼项目，使用随素材附带的 MIT 许可。[素材许可](public/author-home/LICENSE.txt)
 
-> 说明：本仓库不包含募捐入口与第三方推广链接；原项目的赞助与交流渠道请前往
-> [heider-x/vela](https://github.com/heider-x/vela)。
-
----
-
-## 🏗️ 技术架构 / Tech Stack
-
-| 层级 / Layer | 技术 / Technology |
-|---|---|
-| **UI 框架** | React 18 + TypeScript + Zustand |
-| **样式** | Tailwind CSS + Radix UI + Lucide Icons |
-| **桌面端** | Electron + Vite |
-| **本地存储** | better-sqlite3 (关系型) + 轻量向量引擎 (RAG) |
-| **IPC 通信** | 强类型频道契约 (Type-safe IPC Channels) |
-| **AI 集成** | OpenAI-compatible + Gemini Protocol + MCP |
-
----
-
-## 🙋‍♂️ 参与贡献 / Contributing
-
-我们欢迎来自社区的代码贡献，包括但不限于：
-- 🐛 Bug 修复
-- 🤖 新 AI 服务商适配
-- 🎨 UI/UX 改进
-- 🌐 国际化 (i18n) 翻译
-- 📖 文档完善
-
-> 涉及上游项目方向的重大功能重构，请先在上游 [heider-x/vela](https://github.com/heider-x/vela) 的 Issues 中与原作者探讨，以避免方向冲突。
->
-> 仅针对本修改版的问题与建议，请提到[本仓库 Issues](https://github.com/Huasirf/moshu/issues)。
-
----
-
-## 📄 开源协议 / License
-
-本项目采用 [GPL-3.0 License](LICENSE) 开源。您可以自由地运行、研究、分享和修改代码，但基于此修改分发的新软件**必须同样遵循 GPL-3.0 协议开源**。
-
-**版权说明**：原始项目 [heider-x/vela](https://github.com/heider-x/vela) 版权归 heider-x 及各贡献者所有；直接上游 [zhangzhuowei/vela](https://github.com/zhangzhuowei/vela) 的修改部分归其维护者所有；本仓库（Huasirf/moshu）的修改部分同样以 GPL-3.0 发布。
-
----
-
-<div align="center">
-
-**Crafted with 💡 by [heider-x]([https://github.com/heider](https://github.com/heider-x))**
-
-*Vela — Your AI-powered novel writing companion. Write smarter, not harder.*
-
-*Vela — 你的 AI 小说创作伙伴。让写作更智能，而非更辛苦。*
-
-</div>
-
-<!-- 
-  SEO Keywords (GitHub indexed): 
-  AI novel writing, AI writer, novel writing tool, fiction writing software, 
-  web novel, 网文写作, AI小说, 小说创作工具, creative writing IDE, 
-  AI story generator, novel outline generator, RAG knowledge base,
-  LLM writing assistant, Electron writing app, open source writing tool,
-  DeepSeek writing, Claude writing, Ollama writing, BYOK AI,
-  AI 写作助手, 网文生成器, 小说大纲生成, AI创作, 长篇小说写作
--->
+墨枢的问题和功能建议可以提交到本仓库。[GitHub Issues](https://github.com/Huasirf/moshu/issues)
