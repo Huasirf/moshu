@@ -13,6 +13,9 @@ import { Textarea } from '../ui/Textarea'
 import { NativeSelect } from '../ui/NativeSelect'
 import GenerateConfigDialog from '../dialogs/GenerateConfigDialog'
 import RuleItemsEditor from './RuleItemsEditor'
+import AuthorCoreSettings from './AuthorCoreSettings'
+import PromptSettings from '../settings/PromptSettings'
+import PlatformPolicyPromotion from './PlatformPolicyPromotion'
 
 /** Genre options with i18n labels (values kept in Chinese for backward compatibility) */
 const GENRE_OPTIONS = [
@@ -149,7 +152,7 @@ export default function NovelConfigEditor() {
   // 直接从 Store 读取配置 — 单一数据源，无需 local state 镜像
   const config = currentProject?.novelConfig ?? null
 
-  if (!config) return (
+  if (!config || !currentProject) return (
     <div className="h-full flex items-center justify-center" style={{ color: 'var(--color-text-muted)' }}>
       <span className="text-sm opacity-50">{t('novelConfig.loadingConfig')}</span>
     </div>
@@ -165,7 +168,7 @@ export default function NovelConfigEditor() {
     if (!config || saving) return
     setSaving(true)
     try {
-      await saveProject()
+      if (!await saveProject()) throw new Error(t('novelConfig.messages.saveFailed'))
       addLog('info', `📝 ${t('novelConfig.messages.configSaved')}`)
     } catch (error) {
       console.error('[NovelConfigEditor] Save failed:', error)
@@ -270,6 +273,7 @@ export default function NovelConfigEditor() {
 
         {/* 配置表单 */}
         <div className="space-y-5">
+          <AuthorCoreSettings key={currentProject?.path} value={config.authorCore} onChange={value => update('authorCore', value)} />
           {/* 基本信息 */}
           <Section title={t('novelConfig.basicInfo')} t={t}>
             <div className="grid grid-cols-3 gap-4">
@@ -459,6 +463,17 @@ export default function NovelConfigEditor() {
             />
           </Section>
 
+          <Section title={t('novelConfig.reviewGuidance')} desc={t('novelConfig.reviewGuidanceDesc')} t={t}>
+            <Textarea
+              aria-label={t('novelConfig.reviewGuidance')}
+              value={config.reviewGuidance ?? ''}
+              onChange={(e) => update('reviewGuidance', e.target.value)}
+              placeholder={t('novelConfig.reviewGuidancePlaceholder')}
+              rows={4}
+            />
+            <PlatformPolicyPromotion key={`${currentProject.path}:review`} projectPath={currentProject.path} kind="review" text={config.reviewGuidance ?? ''} />
+          </Section>
+
           {/* 文风配置 */}
           <Section
             title={t('novelConfig.writingStyle')}
@@ -468,12 +483,32 @@ export default function NovelConfigEditor() {
             onAIGenerate={handleFieldGenerate}
             t={t}
           >
+            <label className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-muted)]">
+              {t('novelConfig.techniqueLabel')}
+              <NativeSelect
+                className="max-w-60"
+                value=""
+                onChange={event => {
+                  const technique = t(`novelConfig.${event.target.value}Prompt`)
+                  const lines = (config.writingStyle ?? '').split('\n')
+                  if (!lines.some(line => line.trim() === technique)) {
+                    update('writingStyle', [config.writingStyle?.trimEnd(), technique].filter(Boolean).join('\n'))
+                  }
+                }}
+              >
+                <option value="" disabled>{t('novelConfig.techniquePlaceholder')}</option>
+                {['perspective', 'deduction', 'dialogue'].map(key =>
+                  <option key={key} value={key}>{t(`novelConfig.${key}Technique`)}</option>
+                )}
+              </NativeSelect>
+            </label>
             <Textarea
               value={config.writingStyle || ''}
               onChange={(e) => update('writingStyle', e.target.value)}
               placeholder={t('novelConfig.writingStylePlaceholder')}
               rows={6}
             />
+            <PlatformPolicyPromotion key={`${currentProject.path}:prose`} projectPath={currentProject.path} kind="prose" text={config.writingStyle ?? ''} />
           </Section>
 
           {/* 文风指纹 */}
@@ -683,6 +718,10 @@ export default function NovelConfigEditor() {
           <Section title={t('novelConfig.referenceWorks')} desc={t('novelConfig.referenceWorksDesc')} t={t}>
             <Textarea value={config.referenceWorks || ''} onChange={(e) => update('referenceWorks', e.target.value)} placeholder={t('novelConfig.referenceWorksPlaceholder')} rows={2} />
           </Section>
+          <details className="rounded-xl border border-[var(--color-border)] p-4">
+            <summary className="cursor-pointer text-sm font-medium">{t('general.prompts', { ns: 'settings' })}</summary>
+            <div className="mt-4"><PromptSettings scope="project" /></div>
+          </details>
         </div>
       </div>
 

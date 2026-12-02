@@ -1,223 +1,119 @@
-import { useEffect } from 'react'
-import { Sun, Moon, ScrollText, Settings, ZoomIn, ZoomOut, Sparkles } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { BookOpen, Check, ChevronRight, CircleDot, Monitor, PanelLeft, PanelRight, SquareTerminal, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useProjectStore } from '../../stores/project-store'
-import { useThemeStore, type Theme } from '../../stores/theme-store'
+import { useAgentStore } from '../../stores/agent-store'
+import { useThemeStore } from '../../stores/theme-store'
 import { useEditorStore } from '../../stores/editor-store'
 import { useLayoutStore } from '../../stores/layout-store'
+import { useWorkflowStore } from '../../stores/workflow-store'
 import { useOnboardingStore } from '../../stores/onboarding-store'
 
-/** 检测是否为 macOS */
 const isMac = navigator.userAgent.includes('Mac')
 
-const themeIcons: Record<Theme, typeof Sun> = {
-  light: Sun,
-  galaxy: Sparkles,
-  paper: ScrollText,
-  dark: Moon,
+interface TitleBarProps {
+  navigationOpen: boolean
+  onToggleNavigation: () => void
+  onOpenThread: () => void
 }
-const themeOrder: Theme[] = ['galaxy', 'dark', 'light', 'paper']
 
-/** 标题栏组件 — JetBrains 风格：36px 高，含缩放控制 */
-export default function TitleBar() {
+export default function TitleBar({ navigationOpen, onToggleNavigation, onOpenThread }: TitleBarProps) {
   const { t } = useTranslation('layout')
-  const projectName = useProjectStore((s) => s.currentProject?.name)
-  const { theme, setTheme } = useThemeStore()
-  const { zoom, zoomIn, zoomOut, zoomReset } = useThemeStore()
-  // 是否有未保存的文档（任意 dirty tab）
-  const hasDirty = useEditorStore((s) => s.tabs.some((t) => t.dirty))
+  const project = useProjectStore(s => s.currentProject)
+  const mode = useLayoutStore(s => s.workspaceMode)
+  const inspectorOpen = useLayoutStore(s => s.inspectorOpen)
+  const setInspectorOpen = useLayoutStore(s => s.setInspectorOpen)
+  const terminalOpen = useLayoutStore(s => s.bottomPanelOpen)
+  const consoleTab = useLayoutStore(s => s.bottomTab)
+  const approval = useAgentStore(s => s.conversations.find(c => c.projectPath === project?.path && s.pendingApprovals[c.id] > 0)?.id)
+  const pendingCount = useAgentStore(s => s.conversations.reduce((n, c) => n + (c.projectPath === project?.path ? s.pendingApprovals[c.id] ?? 0 : 0), 0))
+  const threadTitle = useAgentStore(s => s.getActiveConversation()?.title)
+  const documentTitle = useEditorStore(s => s.tabs.find(tab => tab.id === s.activeTabId)?.name)
+  const dirty = useEditorStore(s => s.tabs.some(tab => tab.dirty))
+  const activeCount = useWorkflowStore(s => s.activeRuns.length)
+  const { zoomIn, zoomOut, zoomReset } = useThemeStore()
+  const consoleMenu = useRef<HTMLDetailsElement>(null)
 
-  const ThemeIcon = themeIcons[theme] || Sun
-  const cycleTheme = (e: React.MouseEvent) => {
-    const nextTheme = themeOrder[(themeOrder.indexOf(theme) + 1) % themeOrder.length]
-
-    if (
-      !('startViewTransition' in document) ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      setTheme(nextTheme)
-      return
-    }
-
-    const x = e.clientX
-    const y = e.clientY
-    const endRadius = Math.hypot(
-      Math.max(x, innerWidth - x),
-      Math.max(y, innerHeight - y)
-    )
-
-    const transition = (document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } }).startViewTransition!(() => {
-      setTheme(nextTheme)
-    })
-
-    transition.ready.then(() => {
-      const clipPath = [
-        `circle(0px at ${x}px ${y}px)`,
-        `circle(${endRadius}px at ${x}px ${y}px)`
-      ]
-
-      document.documentElement.animate(
-        {
-          clipPath: clipPath
-        },
-        {
-          duration: 450,
-          easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
-          pseudoElement: '::view-transition-new(root)'
-        }
-      )
-    })
-  }
-  const openSettings = useLayoutStore(s => s.openSettings)
-
-  // 注册缩放快捷键：Cmd+= 放大，Cmd+- 缩小，Cmd+0 重置
   useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey
-      if (!mod) return
-      if (e.key === '=' || e.key === '+') {
-        e.preventDefault()
-        zoomIn()
-      } else if (e.key === '-') {
-        e.preventDefault()
-        zoomOut()
-      } else if (e.key === '0') {
-        e.preventDefault()
-        zoomReset()
+    const closeMenuOutside = (e: PointerEvent) => {
+      if (consoleMenu.current?.open && e.target instanceof Node && !consoleMenu.current.contains(e.target)) {
+        consoleMenu.current.open = false
       }
     }
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && consoleMenu.current?.open) {
+        consoleMenu.current.open = false
+        consoleMenu.current.querySelector('summary')?.focus()
+        e.preventDefault()
+        return
+      }
+      if ((!e.metaKey && !e.ctrlKey) || e.altKey || e.isComposing) return
+      if (e.key === '=' || e.key === '+') zoomIn()
+      else if (e.key === '-') zoomOut()
+      else if (e.key === '0') zoomReset()
+      else if (!e.shiftKey && e.key.toLowerCase() === 'j') {
+        const state = useLayoutStore.getState()
+        if (state.bottomPanelOpen) state.toggleBottomPanel()
+        else state.openBottomTab('log')
+      } else return
+      e.preventDefault()
+    }
     window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
+    window.addEventListener('pointerdown', closeMenuOutside)
+    return () => {
+      window.removeEventListener('keydown', handleKey)
+      window.removeEventListener('pointerdown', closeMenuOutside)
+    }
   }, [zoomIn, zoomOut, zoomReset])
-
-  /** 百分比文字，如 "100%" */
-  const zoomLabel = `${Math.round(zoom * 100)}%`
+  const location = mode === 'thread' ? threadTitle : documentTitle
+  const pendingLabel = t('workbenchFrame.pending', { count: pendingCount })
+  const activityLabel = activeCount ? t('workbenchFrame.workflowActivity', { count: activeCount }) : t('workbenchFrame.openConsole')
 
   return (
-    <div
-      className="no-select flex items-center"
-      style={{
-        height: 'var(--height-titlebar)',
-        backgroundColor: 'var(--color-titlebar)',
-        borderBottom: '1px solid var(--color-border)',
-        WebkitAppRegion: 'drag',
-      } as React.CSSProperties}
-    >
-      {/* 左侧：macOS 留出交通灯位置 + 应用名 */}
-      <div className="flex items-center flex-shrink-0" style={{ paddingLeft: isMac ? 78 : 12 }}>
-        <span className="text-xs font-semibold tracking-wider" style={{ color: 'var(--color-titlebar-text)' }}>
-          墨枢
-        </span>
-        {projectName && (
-          <span className="text-xs ml-2 opacity-50" style={{ color: 'var(--color-titlebar-text)' }}>
-            — {projectName}
-          </span>
-        )}
-        {/* 未保存警示灯：当存在 dirty tab 时显示橙色小圆点 */}
-        {hasDirty && (
-          <span
-            title={t('titleBar.unsavedChanges')}
-            style={{
-              display: 'inline-block',
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              backgroundColor: 'var(--color-warning, #f59e0b)',
-              marginLeft: 7,
-              flexShrink: 0,
-              boxShadow: '0 0 4px var(--color-warning, #f59e0b)',
-              animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-            }}
-          />
-        )}
+    <header className="workbench-titlebar" data-mac={isMac || undefined}>
+      <button type="button" className="workbench-icon" aria-pressed={navigationOpen}
+        aria-label={t('workbenchFrame.books')} title={t('workbenchFrame.books')} onClick={onToggleNavigation}>
+        <PanelLeft size={17} />
+      </button>
+      <div className="workbench-location">
+        <BookOpen size={15} aria-hidden="true" />
+        <span title={project?.name}>{project?.name ?? '墨枢'}</span>
+        {location && <><ChevronRight size={13} aria-hidden="true" /><span title={location}>{location}</span></>}
+        {dirty && <span className="workbench-unsaved" title={t('workbenchFrame.unsaved')} aria-label={t('workbenchFrame.unsaved')} />}
       </div>
-
-      {/* 中间弹性区（可拖动） */}
-      <div className="flex-1" />
-
-      {/* 右侧控件区（no-drag，可点击） */}
-      <div
-        className="flex items-center gap-0.5 flex-shrink-0 pr-2"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
-        {/* ───── 缩放控制组 ───── */}
-        <button data-tour="guide-entry" onClick={() => useOnboardingStore.getState().start()} title={t('featureTour.label')} className="flex items-center gap-1 px-2 py-1 mr-2 rounded text-xs text-[var(--color-accent)] hover:bg-[var(--color-hover)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">
-          <Sparkles size={12} /><span>{t('featureTour.entry')}</span>
-        </button>
-        {/* 缩小 */}
-        <button
-          onClick={zoomOut}
-          title={t(isMac ? 'titleBar.zoomOut' : 'titleBar.zoomOutCtrl')}
-          className="icon-btn"
-          style={{ width: 22, height: 22 }}
-        >
-          <ZoomOut size={12} strokeWidth={1.5} />
-        </button>
-
-        {/* 缩放比例显示，点击可重置 */}
-        <button
-          onClick={zoomReset}
-          title={t(isMac ? 'titleBar.resetZoom' : 'titleBar.resetZoomCtrl')}
-          style={{
-            fontSize: "0.7rem",
-            fontFamily: 'var(--font-mono)',
-            color: zoom !== 1.0 ? 'var(--color-accent)' : 'var(--color-text-muted)',
-            background: 'transparent',
-            border: 'none',
-            cursor: 'pointer',
-            padding: '0 3px',
-            minWidth: 36,
-            textAlign: 'center',
-            lineHeight: '22px',
-            borderRadius: 'var(--radius-sm)',
-            transition: 'color var(--transition-fast)',
-          }}
-        >
-          {zoomLabel}
-        </button>
-
-        {/* 放大 */}
-        <button
-          onClick={zoomIn}
-          title={t(isMac ? 'titleBar.zoomIn' : 'titleBar.zoomInCtrl')}
-          className="icon-btn"
-          style={{ width: 22, height: 22 }}
-        >
-          <ZoomIn size={12} strokeWidth={1.5} />
-        </button>
-
-        {/* 分割线 */}
-        <div
-          style={{
-            width: 1,
-            height: 14,
-            background: 'var(--color-border)',
-            margin: '0 3px',
-            flexShrink: 0,
-          }}
-        />
-
-        {/* 主题切换 */}
-        <button
-          onClick={cycleTheme}
-          title={t('titleBar.themeLabel', { theme: t(`titleBar.theme${theme.charAt(0).toUpperCase() + theme.slice(1)}`) })}
-          className="icon-btn"
-          style={{ width: 24, height: 22 }}
-        >
-          <ThemeIcon size={13} strokeWidth={1.5} />
-        </button>
-
-        {/* 设置 */}
-        <button
-          data-tour="model-settings"
-          onClick={openSettings}
-          title={t('titleBar.settings')}
-          className="icon-btn"
-          style={{ width: 24, height: 22 }}
-        >
-          <Settings size={13} strokeWidth={1.5} />
-        </button>
+      {project && <span className="workbench-local" title={t('workbenchFrame.localHint')}><Monitor size={13} />{t('workbenchFrame.local')}</span>}
+      <div className="workbench-title-actions">
+        {!!approval && <button className="workbench-approval-chip" title={pendingLabel} aria-label={pendingLabel} onClick={() => {
+          useAgentStore.getState().selectConversation(approval)
+          onOpenThread()
+        }}><CircleDot size={14} /><span>{pendingLabel}</span></button>}
+        <button className="workbench-icon workbench-guide" title={t('featureTour.label')} aria-label={t('featureTour.label')}
+          data-tour="guide-entry" onClick={() => useOnboardingStore.getState().start()}><Sparkles size={16} /></button>
+        <details ref={consoleMenu} className="workbench-console-trigger">
+          <summary className="workbench-icon" aria-label={activityLabel} title={activityLabel + (isMac ? ' (⌘J)' : ' (Ctrl+J)')} data-active={terminalOpen || activeCount > 0 || undefined}>
+            <SquareTerminal size={17} />{activeCount > 0 && <i className="workbench-task-dot" />}
+          </summary>
+          <div className="workbench-console-menu">
+            {(['tasks', 'log', 'models'] as const).map(tab => <button key={tab} onClick={() => {
+              useLayoutStore.getState().openBottomTab(tab)
+              if (consoleMenu.current) consoleMenu.current.open = false
+            }}>{t('bottomPanel.tabs.' + tab, { ns: 'panels' })}
+              {terminalOpen && consoleTab === tab && <Check size={13} />}</button>)}
+            <button onClick={() => {
+              useLayoutStore.getState().openRightPanel('ai-output')
+              if (consoleMenu.current) consoleMenu.current.open = false
+            }}>{t('aiPanel.aiOutput', { ns: 'panels' })}</button>
+            {terminalOpen && <button onClick={() => {
+              useLayoutStore.getState().toggleBottomPanel()
+              if (consoleMenu.current) consoleMenu.current.open = false
+            }}>{t('workbenchFrame.close')}</button>}
+          </div>
+        </details>
+        <button type="button" className="workbench-icon" aria-pressed={inspectorOpen} disabled={!project}
+          aria-label={t(inspectorOpen ? 'workbenchFrame.hideInspector' : 'workbenchFrame.revealInspector')}
+          title={t(inspectorOpen ? 'workbenchFrame.hideInspector' : 'workbenchFrame.revealInspector')}
+          onClick={() => setInspectorOpen(!inspectorOpen)}><PanelRight size={17} /></button>
       </div>
-    </div>
+    </header>
   )
 }

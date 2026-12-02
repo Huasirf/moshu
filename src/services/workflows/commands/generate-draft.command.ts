@@ -15,26 +15,74 @@ import {
   renderCompactCanonContext,
   runConsistencyGate,
 } from '../../narrative-consistency'
-import { isWorkflowCancelled } from '../workflow-errors'
-import { advanceChapterStage } from '../pipeline-stage'
-import { normalizeParagraphs } from '../../paragraph-format'
+import { isWorkflowCancelled, throwIfCancelled } from '../workflow-errors'
+import { authorProseModel, authorWriter, AuthorCoreError, openBookAuthor, preparePersonaExperience, supportsExperience, writePersonaProse, type ActiveAuthor } from '../../author-core-client'
+import type { ExperienceProjection } from '../../../shared/author-experience'
+import type { BlueprintData } from '../../../../electron/repositories/blueprint-repository'
 import { renderScenePlan, splitScenesForPipeline } from '../../blueprint-scenes'
+import { formatWritingMaterial, projectChapterMaterials } from '../../scene-writing-materials'
 import { estimateMaxTokens, isImportantChapter, resolveChapterWordTarget, resolveWordTiers } from '../../word-count-gate'
 import { applyReplacements, scanStyle } from '../../style-scan'
-import styleGroundingRules from '../../prompts/skills/style-grounding.md?raw'
+import { loadBookStyle } from '../../prompts/book-style'
+import { platformProsePolicy } from '../../prompts/writing-policy'
 import { buildWorldSettingSlice } from '../../prompts/world-setting-slice'
 import { runNumericRuleGate } from '../../review/rule-compliance'
+import { projectExperienceScenes } from '../author-experience-planning'
 import i18n from '../../../i18n'
 
 export class GenerateDraftCommand extends BaseWorkflowCommand {
+  private bookAuthor: ActiveAuthor | null = null
+  private readonly usedReferences = new Set<string>()
+  private readonly usedBookMemories = new Map<string, { id: string; revision: number }>()
+  private experienceRunId?: string
+  private experienceSceneIds: string[] = []
 
-  constructor(private chapterInfo: ChapterInfo, private modelId?: string, private silent = false) {
+  protected override async callLLM(...args: [
+    ...Parameters<BaseWorkflowCommand['callLLM']>,
+    projection?: Pick<ExperienceProjection, 'sceneIds' | 'stage'>,
+  ]): Promise<string> {
+    const [prompt, system, callbacks, options, context, primaryModelId, projection] = args
+    if (!this.bookAuthor) return super.callLLM(prompt, system, callbacks, options, context, primaryModelId)
+    callbacks.setProgress(10)
+    const prose = this.stripThinkingTags(await writePersonaProse(this.bookAuthor, prompt, system, options?.maxTokens, context, {
+      ids: this.chapterInfo.authorReferenceIds,
+      record: result => {
+        for (const id of result.referenceIds ?? []) this.usedReferences.add(id)
+        for (const memory of result.bookMemoryVersions ?? []) this.usedBookMemories.set(memory.id + ':' + memory.revision, memory)
+        if (result.sent) {
+          const { stage, materials, referenceIds, viaChoice } = result.sent
+          const step = stage === 'prose' ? '正文' : stage === 'continuation' ? '续写' : '压缩'
+          callbacks.log(`  ${step}请求已投送：本书素材 ${materials?.length ?? 0} 项，外部参考 ${referenceIds?.length ?? 0} 项，阅历构思 ${viaChoice.length} 项`)
+        }
+      },
+    }, this.experienceRunId && projection ? { runId: this.experienceRunId, ...projection } : undefined,
+    { chapterNumber: this.chapterInfo.chapterNumber, stage: projection?.stage ?? 'prose' }))
+    if (!prose) throw new AuthorCoreError('未返回正文。')
+    callbacks.appendText(prose)
+    callbacks.setProgress(90)
+    return prose
+  }
+
+  receipt?: { draftId: number; version: number; words: number; writer: string }
+
+  constructor(private chapterInfo: ChapterInfo, private modelId?: string, private silent = false,
+    private candidate?: { outline: BlueprintData; previousEnding?: string }, private boundAuthor?: ActiveAuthor | null) {
     super()
   }
 
   async execute({ context, callbacks }: CommandExecuteParams): Promise<string> {
     const project = useProjectStore.getState().currentProject
     if (!project) throw new Error(i18n.t('common.noProject', { ns: 'commands' }))
+    this.usedReferences.clear()
+    this.usedBookMemories.clear()
+    this.experienceRunId = undefined
+    this.experienceSceneIds = []
+    const { authorOverride: override, authorReferenceIds: _references, authorUseExperience, ...writerChapter } = this.chapterInfo
+    this.bookAuthor = this.boundAuthor === undefined
+      ? await openBookAuthor(override === undefined ? project.novelConfig.authorCore : override ?? undefined, project.path)
+      : this.boundAuthor
+    throwIfCancelled(context)
+    if (this.bookAuthor) callbacks.log('本次正文作者：' + this.bookAuthor.snapshot.authorName + ' · ' + authorProseModel(this.bookAuthor))
 
     callbacks.log(i18n.t('generateDraft.assemblingContext', { ns: 'commands' }))
 
@@ -50,44 +98,15 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     const allCharacters: CharacterData[] = await ipc.invoke('db:character-get-all').catch(() => [])
     const characterState = this.formatCharacterStateArchive(allCharacters)
 
-    // P1：本章蓝图引用的资产（asset_refs）。先把 id 解析成名称再注入 prompt，
-    // 暂只注入不校验（P3 审稿闸门再检查是否真的出现）。
-    let promptChapterInfo = this.chapterInfo
-    try {
-      const blueprint = await ipc.invoke('db:blueprint-get', this.chapterInfo.chapterNumber)
-      // 两种来源：调用方已解析的（带 name），或蓝图里的原始引用（带 id）
-      const refs: Array<{ type: string; id?: string; name?: string; expect: string }> =
-        this.chapterInfo.assetRefs ?? blueprint?.assetRefs ?? []
-      if (refs.length > 0) {
-        const assets = await ipc.invoke('db:asset-list').catch(() => [])
-        const resolved = refs.map(ref => {
-          if (ref.name) return { type: ref.type, name: ref.name, expect: ref.expect }
-          const id = ref.id ?? ''
-          return {
-            type: ref.type,
-            name: ref.type === 'character'
-              ? id
-              : (assets.find(a => String(a.id) === id)?.name ?? id),
-            expect: ref.expect,
-          }
-        })
-        promptChapterInfo = { ...this.chapterInfo, assetRefs: resolved }
-        callbacks.log(i18n.t('generateDraft.assetRefsInjected', { ns: 'commands', count: resolved.length }))
-      }
-    } catch {
-      // 蓝图缺失或读取失败时保持原样，不阻断写稿
-    }
-    let futureBlueprintsStr = '（无后续蓝图）'
-    try {
-      const { loadDirectoryBlueprints } = await import('../directory-workflow')
-      const allBlueprints = await loadDirectoryBlueprints()
-      const futureBlueprintsArr = allBlueprints.filter(
-        b => b.chapterNumber > this.chapterInfo.chapterNumber && b.chapterNumber <= this.chapterInfo.chapterNumber + 3
-      )
-      if (futureBlueprintsArr.length > 0) {
-        futureBlueprintsStr = futureBlueprintsArr.map(b => i18n.t('generateDraft.futureBlueprintLine', { ns: 'commands', chapter: b.chapterNumber, title: b.title, events: b.keyEvents })).join('\n')
-      }
-    } catch { /* 忽略 */ }
+    const blueprint = this.candidate?.outline ?? await ipc.invoke('db:blueprint-get', this.chapterInfo.chapterNumber).catch(() => null)
+    const sourceScenes = this.chapterInfo.scenes?.length ? this.chapterInfo.scenes : blueprint?.scenes
+    const hasRefs = !!(this.chapterInfo.assetRefs?.length || blueprint?.assetRefs?.length || sourceScenes?.some(scene => scene?.assetRefs?.length))
+    const assets = hasRefs ? await ipc.invoke('db:asset-list').catch(() => []) : []
+    const promptChapterInfo = projectChapterMaterials(writerChapter, blueprint, assets)
+    const scenes = promptChapterInfo.scenes ?? []
+    const chapterMaterials = (promptChapterInfo.assetRefs ?? []).map(formatWritingMaterial).join('\n')
+    const count = (promptChapterInfo.assetRefs?.length ?? 0) + scenes.reduce((sum, scene) => sum + (scene.materials?.length ?? 0), 0)
+    if (count && !supportsExperience(this.bookAuthor)) callbacks.log(i18n.t('generateDraft.assetRefsInjected', { ns: 'commands', count }))
 
     // ==========================================
     // [Canon] 构造叙事一致性 Canon Context（所有生成路径都强制经过此闸门）
@@ -108,14 +127,14 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           role: c.role,
           currentState: c.currentState,
         })),
-        chapterGoal: typeof this.chapterInfo === 'object' ? JSON.stringify(this.chapterInfo) : String(this.chapterInfo),
+        chapterGoal: JSON.stringify({ ...promptChapterInfo, scenes: undefined, assetRefs: undefined }),
         previousEnding: '', // 下面在非首章分支填充
         ragContext: '',     // 下面在非首章分支填充
         writingStyle: project.novelConfig.writingStyle || '',
         globalGuidance: mergedGuidance,
       })
-      const protagonistName = allCharacters.find(c => c.role === 'protagonist')?.name || '商临野'
-      const focusCharacters = Array.from(new Set([protagonistName, ...(this.chapterInfo.characters || [])]))
+      const protagonistName = allCharacters.find(c => c.role === 'protagonist')?.name
+      const focusCharacters = Array.from(new Set([...(this.chapterInfo.characters || []), ...(protagonistName ? [protagonistName] : [])]))
       canonRendered = renderCompactCanonContext(canonForValidation, { focusCharacters })
       callbacks.log(i18n.t('generateDraft.canonContextInjected', { ns: 'commands', timeline: canonForValidation.timeline.length, characters: focusCharacters.length, plotLines: canonForValidation.openPlotLines.length }))
     } catch (e) {
@@ -137,14 +156,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     const template = getPromptTemplate(templateKey)
     if (!template) throw new Error(i18n.t('common.templateNotFound', { ns: 'commands', key: templateKey }))
 
-    // P4-2：当前生效的风格档案（promptHint）并入文风注入，与文风指纹叠加
-    let activeStyleHint = ''
-    try {
-      const activeStyle = await ipc.invoke('db:style-get-active') as { promptHint?: string } | null
-      activeStyleHint = activeStyle?.promptHint?.trim() || ''
-    } catch {
-      activeStyleHint = ''
-    }
+    const bookStyle = await loadBookStyle(project.novelConfig)
 
     // 预算：只带本章相关的世界设定切片（世界总览/颜色表/等级1/4/闯入匹配/当前关卡卡/副本结算）
     const worldSettingSlice = buildWorldSettingSlice(project.novelConfig.worldSetting || '', this.chapterInfo, { maxChars: 12000 })
@@ -159,6 +171,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         const injection = buildRulebookInjection(ruleItems, {
           title: this.chapterInfo.title,
           keyEvents: this.chapterInfo.keyEvents,
+          userGuidance: this.chapterInfo.userGuidance,
           characters: this.chapterInfo.characters,
           scenes: this.chapterInfo.scenes as unknown as Array<Record<string, unknown>>,
           knowledgeQueryHint: this.chapterInfo.knowledgeQueryHint,
@@ -171,10 +184,10 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     }
     callbacks.log(`  📜 规则注入：${ruleText.length} 字${ruleStatsLine}`)
 
-    // 章纲时间线：前情已发生事件 + 本章计划事件 + 紧接后续（不得提前）
+    // 正文只读前情及本章，后续计划保留给作者规划与对照审稿。
     let timelineText = ''
     try {
-      timelineText = await ipc.invoke('db:timeline-context', this.chapterInfo.chapterNumber)
+      timelineText = await ipc.invoke('db:timeline-context', this.chapterInfo.chapterNumber, false)
     } catch { /* 时间线不可用时不影响生成 */ }
     if (timelineText) callbacks.log(`  ⏳ 时间线参考：${timelineText.length} 字`)
 
@@ -188,8 +201,8 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       .withWorldSetting(worldSettingSlice)
       .withRulebookInjection(ruleText)
       .withGlobalGuidance(mergedGuidance)
-      .withWritingStyle([project.novelConfig.writingStyle || '', this.styleGroundingBlock(project.novelConfig)].filter(Boolean).join('\n\n'))
-      .withStyleReference([project.novelConfig.styleReference || '', activeStyleHint].filter(Boolean).join('\n\n'))
+      .withWritingStyle(bookStyle.text)
+      .withStyleReference(project.novelConfig.styleReference || '')
       .withNovelConfig(project.novelConfig)
       // 单章目标字数优先于全局「每章字数」
       .withWordNumber(targetWords)
@@ -197,11 +210,11 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       //（此前只在非首章分支注入，首章 prompt 里残留字面 {{chapter_info}} 等占位符，
       // 模型看不到本章任务、后续预告与作者微操）
       .withChapterInfo(
-        this.chapterInfo.scenes && this.chapterInfo.scenes.length > 0
-          ? `${JSON.stringify(promptChapterInfo, null, 2)}\n\n${renderScenePlan(this.chapterInfo.scenes, targetWords || 2000)}`
+        scenes.length > 0
+          ? `${JSON.stringify({ ...promptChapterInfo, scenes: undefined }, null, 2)}\n\n${renderScenePlan(scenes, targetWords || 2000)}`
           : promptChapterInfo,
       )
-      .withFutureBlueprints(futureBlueprintsStr)
+      .withFutureBlueprints('只呈现本章已安排的内容。')
       .withUserGuidance(this.chapterInfo.userGuidance?.trim() || '（无微操指导）')
 
     // 上一章结尾：单段生成与两段式生成都要用，提到分支外声明
@@ -219,6 +232,9 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       //（近 3 章覆盖不足，实测第 2–11 章开场反复出现同一批擦伤句）
       recentContents = await this.readRecentFinalizedContents(this.chapterInfo.chapterNumber, 10)
       previousEnding = (recentContents.get(this.chapterInfo.chapterNumber - 1) || '').slice(-600)
+      if (!previousEnding && this.candidate?.previousEnding) {
+        previousEnding = '（同一批次的上一章候选稿，尚未定稿）\n' + this.candidate.previousEnding
+      }
 
       let filteredContext = ''
       try {
@@ -285,9 +301,33 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     }
 
     // [Canon] 注入叙事一致性上下文（强制最高优先级）
-    if (canonRendered) {
-      promptBuilder.withCanonContext(canonRendered)
+    promptBuilder.withCanonContext(canonRendered)
+
+    if (supportsExperience(this.bookAuthor)) {
+      const experienceScenes = projectExperienceScenes(promptChapterInfo)
+      try {
+        const plan = await preparePersonaExperience(this.bookAuthor, {
+          chapterNumber: this.chapterInfo.chapterNumber,
+          recall: authorUseExperience !== false,
+          scenes: experienceScenes,
+          purpose: 'draft',
+        }, context)
+        const currentOutline = await ipc.invoke('db:blueprint-get', this.chapterInfo.chapterNumber)
+        if (JSON.stringify(currentOutline) !== JSON.stringify(blueprint)) {
+          throw new AuthorCoreError('AUTHOR_EXPERIENCE_OUTLINE_CHANGED：章纲在准备构思期间已更新。')
+        }
+        this.experienceRunId = plan.runId
+        this.experienceSceneIds = experienceScenes.map(scene => scene.id)
+        callbacks.log(plan.status === 'disabled'
+          ? '本次已关闭阅历检索。'
+          : plan.status === 'empty' ? '本章没有匹配的已授权阅历。' : `构思模型收到 ${plan.presented.length} 条阅历。`)
+      } catch (error) {
+        if (isWorkflowCancelled(error) || useProjectStore.getState().currentProject?.path !== project.path ||
+          /AUTHOR_(?:BOOK_)?SNAPSHOT|AUTHOR_EXPERIENCE_(OUTLINE|PERMISSION)_CHANGED|PROJECT_/i.test(String(error))) throw error
+        callbacks.log('阅历构思暂不可用，本章沿用已选人格作者写稿。')
+      }
     }
+    throwIfCancelled(context)
 
     // Token 预算管控：中文约 1.5 字符/token，预留 4K 给输出
     const prompt = promptBuilder.build()
@@ -303,7 +343,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     // 两段式生成（A2）：有场景预算时按「前 60% / 剩余」分段生成。
     // 单段一次成稿时模型会系统性写长（实测目标 2000 字常写出 3400+），
     // 分段后每段都有明确的字数上限，第二段从上一段最后一句原句续写，接缝按句级对齐。
-    const scenes = Array.isArray(this.chapterInfo.scenes) ? this.chapterInfo.scenes : []
     const useScenePipeline = scenes.length >= 2 && targetWords > 0
     let draftText: string
     if (useScenePipeline) {
@@ -311,17 +350,16 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         scenes,
         targetWords,
         chapterInfo: promptChapterInfo,
-        baseContext: this.buildStageBaseContext({
+        baseContext: [this.buildStageBaseContext({
           architecture,
           worldSetting: worldSettingSlice,
           rulebook: ruleText,
           canon: canonRendered,
           guidance: mergedGuidance,
-          style: project.novelConfig.writingStyle || '',
-          styleReference: [project.novelConfig.styleReference || '', activeStyleHint].filter(Boolean).join('\n\n'),
-          styleRules: this.styleGroundingBlock(project.novelConfig),
+          style: bookStyle.text,
+          styleReference: project.novelConfig.styleReference || '',
           previousEnding,
-        }),
+        }), chapterMaterials ? '【本章共用素材】\n' + chapterMaterials : ''].filter(Boolean).join('\n\n'),
         systemRole: promptBuilder.getSystemRole(),
         callbacks,
         context,
@@ -330,8 +368,9 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       // 传入 context：用户取消时能中断正在进行的流（不传则要等整章写完才停）
       // maxTokens 兜底：模型常常无视 prompt 里的字数上限，单段成稿必须有物理上限
       const singleCap = targetWords > 0 ? estimateMaxTokens(Math.round(targetWords * 1.5)) : undefined
-      draftText = await this.callLLMWithBuilder(
-        promptBuilder, callbacks, singleCap ? { maxTokens: singleCap } : undefined, context, this.modelId,
+      draftText = await this.callLLM(
+        prompt, promptBuilder.getSystemRole(), callbacks, singleCap ? { maxTokens: singleCap } : undefined, context, this.modelId,
+        { sceneIds: this.experienceSceneIds, stage: 'prose' },
       )
     }
     let cleanDraftText = this.stripThinkingTags(draftText)
@@ -342,22 +381,11 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     cleanDraftText = await this.ensureWordCount(
       cleanDraftText,
       targetWords,
+      promptChapterInfo,
       promptBuilder.getSystemRole(),
       callbacks,
       context,
     )
-
-    // ==========================================
-    // [段落节奏] 生成即归一：手机竖屏约 4 行 ≈ 70 字
-    // 只改换行不改字词；草稿阶段就排好版，避免定稿前一直是大段文字墙
-    // ==========================================
-    const draftParagraphs = normalizeParagraphs(cleanDraftText)
-    if (draftParagraphs.stats.splitParagraphs > 0) {
-      cleanDraftText = draftParagraphs.content
-      callbacks.log(
-        `  🧱 段落排布：拆分 ${draftParagraphs.stats.splitParagraphs} 个长段（最长 ${draftParagraphs.stats.maxBefore} → ${draftParagraphs.stats.maxAfter} 字）`,
-      )
-    }
 
     // ==========================================
     // [B] 开篇查重体检：零成本、不调用模型
@@ -410,26 +438,38 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     // ==========================================
     // [P1-3] 接地气扫描 + 项目词表确定性替换
     // ==========================================
-    finalDraft = this.applyStyleGrounding(finalDraft, project.novelConfig, callbacks, context)
+    finalDraft = this.applyStyleGrounding(finalDraft, { ...project.novelConfig, legacyProfile: bookStyle.legacyProfile }, callbacks, context)
 
     // 落于数据库
-    const nextVersion: number = await ipc.invoke('db:draft-next-version', this.chapterInfo.chapterNumber)
+    throwIfCancelled(context)
+    if (useProjectStore.getState().currentProject?.path !== project.path) throw new Error('项目已切换，草稿未入库。')
+    const requestedVersion = await ipc.invoke('db:draft-next-version', this.chapterInfo.chapterNumber)
+    throwIfCancelled(context)
+    const snapshot = this.bookAuthor?.snapshot
     const createResult = await ipc.invoke('db:draft-create', {
       chapterNumber: this.chapterInfo.chapterNumber,
-      version: nextVersion,
+      version: requestedVersion,
       source: 'write',
+      ...(this.candidate ? { unwrittenOutline: this.candidate.outline } : {}),
+      ...(this.experienceRunId ? { experienceRunId: this.experienceRunId } : {}),
+      writer: this.bookAuthor
+        ? { ...authorWriter(this.bookAuthor),
+          ...(this.usedReferences.size ? { referenceIds: [...this.usedReferences] } : {}),
+          ...(this.usedBookMemories.size ? { bookMemoryVersions: [...this.usedBookMemories.values()] } : {}) }
+        : { mode: 'standard' },
       content: finalDraft,
       wordCount: this.countWords(finalDraft),
-    })
-
-    const pseudoPath = createResult.id ? `moshu://draft/${createResult.id}` : `moshu://draft/ch${this.chapterInfo.chapterNumber}/v${nextVersion}`
-
-    // [P3-1] 流水线推进：草稿落库即进入 drafted（失败不阻断主流程）
-    await advanceChapterStage(this.chapterInfo.chapterNumber, 'drafted')
+    }, project.path)
+    if (!createResult.success || !createResult.id) throw new Error(createResult.error || '草稿写入失败。')
+    const nextVersion = createResult.version ?? requestedVersion
+    this.receipt = { draftId: createResult.id, version: nextVersion, words: this.countWords(finalDraft),
+      writer: snapshot?.authorName ?? '标准写手' }
+    const pseudoPath = `moshu://draft/${createResult.id}`
+    const stillOpen = () => !context.cancelled && useProjectStore.getState().currentProject?.path === project.path
 
     // [P8] 生成后轻量审计：硬规则数值闸（零成本，不调用模型；失败不阻断写稿）
     try {
-      const gateItems = await ipc.invoke('db:rule-items-list')
+      const gateItems = stillOpen() ? await ipc.invoke('db:rule-items-list') : []
       if (gateItems.length > 0) {
         const gateFindings = runNumericRuleGate(gateItems, finalDraft, this.chapterInfo.chapterNumber)
         if (gateFindings.length > 0) {
@@ -452,16 +492,16 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     // IPC 次数随章节数平方级增长
     try {
       const { useDraftStore } = await import('../../../stores/draft-store')
-      await useDraftStore.getState().loadChapterDrafts(this.chapterInfo.chapterNumber)
+      if (stillOpen()) await useDraftStore.getState().loadChapterDrafts(this.chapterInfo.chapterNumber)
     } catch { /* 忽略 */ }
-    if (!this.silent) {
+    if (!this.silent && stillOpen()) {
       useProjectStore.getState().refreshFileTree()
     }
 
-    if (!this.silent) {
+    if (!this.silent && stillOpen()) {
       try {
         const { useEditorStore } = await import('../../../stores/editor-store')
-        useEditorStore.getState().openFile({
+        if (stillOpen()) useEditorStore.getState().openFile({
           id: pseudoPath,
           name: `第${this.chapterInfo.chapterNumber}章 ${this.chapterInfo.title} v${nextVersion}`,
           type: 'chapter',
@@ -530,12 +570,13 @@ ${renderScenePlan(firstScenes, firstBudget)}
 【硬性要求（务必遵守）】
 1. 这一段是本章的前半部分，不是完整章节。只写上面 ${firstScenes.length} 个场景，写到「${firstScenes[firstScenes.length - 1].title}」这一场的最后一句就停笔。
 2. 绝对不要写场景 ${cut + 1} 及之后的情节，不要提前写本章的决战、结局或悬念钩子，也不要写任何"总结全章"式的收束句；本段可以在一个小动作/一句对白处自然断开。
-3. 篇幅：本段合计 ${Math.round(firstBudget * 0.9)}–${firstCap} 字，以 ${firstBudget} 字为准；写成 ${Math.max(6, Math.round(firstBudget / 65))} 个自然段左右，每段 40–70 字（手机竖屏 3–4 行），最多不超过 90 字；段落之间必须空一行。写满预算立即收手，不要靠堆细节硬撑。
-4. 与前后文保持同一人称、视角与语感；对话用中文双引号，段落之间空一行。
+3. 篇幅：本段合计 ${Math.round(firstBudget * 0.9)}–${firstCap} 字，以 ${firstBudget} 字为准。依据场景分段，不靠重复细节补篇幅。
+4. 按章纲使用本场的人称、视角和披露范围；保持全书的用语和排版习惯。
 5. 只输出正文纯文本，不要标题、不要 Markdown、不要任何解释。`
 
     const part1 = this.stripThinkingTags(
-      await this.callLLM(stage1Prompt, systemRole, callbacks, { maxTokens: firstTokenCap }, context, this.modelId),
+      await this.callLLM(stage1Prompt, systemRole, callbacks, { maxTokens: firstTokenCap }, context, this.modelId,
+        { sceneIds: this.experienceSceneIds.slice(0, cut), stage: 'prose' }),
     )
     const part1Words = this.countWords(part1)
     callbacks.log(`  🧩 第1段完成：${part1Words} 字（预算 ${firstBudget}）`)
@@ -565,12 +606,13 @@ ${renderScenePlan(restScenes, restBudget)}
 1. 严格从上面【结尾原句】的最后一句往下接着写，衔接要像同一支笔一口气写下来的；不要重写、不要复述、不要总结前文，不要加"（续）"之类的标记。
 2. 只写上面的剩余场景（场景 ${cut + 1}–${scenes.length}），按顺序推进到本章结尾。
 3. 篇幅：本段以 ${restBudget} 字为参照，绝对不得超过 ${Math.round(restBudget * 1.6)} 字；但必须在本段内写完剩余场景并把悬念钩子落下来，绝不允许写到一半停笔。若场景内容偏多，压缩环境铺陈与动作分解，优先把情节推完。
-4. 保持与前半段一致的人称、叙事视角、语感与段落节奏；每段 40–70 字（手机竖屏 3–4 行），最多不超过 90 字；对话用中文双引号，段落之间空一行。
-5. 结尾把本章的悬念钩子落下来，自然结束全章。
+4. 延续人物声音，按各场章纲使用约定的人称、视角和披露范围；段落节奏服从场景。
+5. 依章纲的落点结束全章。
 6. 只输出续写的正文纯文本，不要 Markdown、不要任何解释。`
 
     const part2 = this.stripThinkingTags(
-      await this.callLLM(stage2Prompt, systemRole, callbacks, { maxTokens: restTokenCap }, context, this.modelId),
+      await this.callLLM(stage2Prompt, systemRole, callbacks, { maxTokens: restTokenCap }, context, this.modelId,
+        { sceneIds: this.experienceSceneIds.slice(cut), stage: 'prose' }),
     )
     const part2Words = this.countWords(part2)
     callbacks.log(`  🧩 第2段完成：${part2Words} 字（合计 ${part1Words + part2Words} 字）`)
@@ -594,6 +636,9 @@ ${renderScenePlan(restScenes, restBudget)}
 【结尾原文】
 ${tailText}
 
+${chapterInfo.assetRefs?.map(formatWritingMaterial).join('\n') || ''}
+${renderScenePlan(restScenes.slice(-1), restScenes.at(-1)?.words || restBudget)}
+
 【要求】
 1. 只输出补充的正文纯文本（从断句处开始），不要重复上文，不要 Markdown。
 2. 补写控制在 200 字以内，优先收束，不要新开情节。`,
@@ -602,11 +647,12 @@ ${tailText}
             { maxTokens: estimateMaxTokens(260) },
             context,
             this.modelId,
+            { sceneIds: this.experienceSceneIds.slice(scenes.length - 1), stage: 'continuation' },
           ),
         )
         if (finish.trim()) completed = `${merged.trimEnd()}${finish.trimStart()}`
       } catch (e) {
-        if (isWorkflowCancelled(e)) throw e
+        if (isWorkflowCancelled(e) || e instanceof AuthorCoreError) throw e
         callbacks.log(`  ⚠️ 补写结尾失败，保留原稿：${String(e)}`)
       }
     }
@@ -619,7 +665,7 @@ ${tailText}
         const compressed = await this.compressDraft(completed, targetWords, systemRole, callbacks, context)
         if (compressed) return compressed
       } catch (e) {
-        if (isWorkflowCancelled(e)) throw e
+        if (isWorkflowCancelled(e) || e instanceof AuthorCoreError) throw e
         callbacks.log(`  ⚠️ 压缩失败，保留原稿：${String(e)}`)
       }
     }
@@ -665,7 +711,8 @@ ${tailText}
 ${current}`
 
       const result = this.stripThinkingTags(
-        await this.callLLM(prompt, systemRole, callbacks, { maxTokens: estimateMaxTokens(ceiling) }, context, this.modelId),
+        await this.callLLM(prompt, systemRole, callbacks, { maxTokens: estimateMaxTokens(ceiling) }, context, this.modelId,
+          { sceneIds: [], stage: 'compression' }),
       )
       const words = this.countWords(result)
       callbacks.log(`  📏 第${pass}轮压缩：${currentWords} → ${words} 字（目标 ${targetWords}）`)
@@ -693,37 +740,19 @@ ${current}`
     guidance: string
     style: string
     styleReference: string
-    styleRules?: string
     previousEnding: string
   }): string {
     const blocks: string[] = []
     if (ctx.architecture) blocks.push(`【本书架构摘要】\n${ctx.architecture.slice(0, 3000)}`)
-    if (ctx.worldSetting) blocks.push(`【本书世界设定（含关卡卡与试炼规则 · 必须遵循）】\n${ctx.worldSetting}`)
-    if (ctx.rulebook) blocks.push(`【本书规则区（属性成长/精神力/伤势/结算判定 · 必须逐条遵循）】\n${ctx.rulebook}`)
+    if (ctx.worldSetting) blocks.push(`【本书世界设定】\n${ctx.worldSetting}`)
+    if (ctx.rulebook) blocks.push(`【本书规则区】\n${ctx.rulebook}`)
     if (ctx.canon) blocks.push(`【一致性上下文（最高优先级）】\n${ctx.canon}`)
     if (ctx.guidance) blocks.push(`【作者全局要求】\n${ctx.guidance.slice(0, 2500)}`)
     if (ctx.style) blocks.push(`【文风要求】\n${ctx.style}`)
-    if (ctx.styleRules) blocks.push(`【接地气写作规则（必须遵守）】\n${ctx.styleRules}`)
+    blocks.push(platformProsePolicy())
     if (ctx.styleReference) blocks.push(`【文风参考（模仿其语感，不要照抄句子）】\n${ctx.styleReference.slice(0, 1000)}`)
     if (ctx.previousEnding) blocks.push(`【上一章结尾（用于衔接，不要照抄）】\n${ctx.previousEnding}`)
     return blocks.join('\n\n')
-  }
-
-  /**
-   * 接地气规则 + 项目词表拼装。
-   * 规则文件是通用约束（术语分级、冗余修饰、名词化改写），词表是本书的个性化禁用词。
-   */
-  private styleGroundingBlock(config: { bannedTerms?: string[]; replacements?: Record<string, string> }): string {
-    const lines: string[] = [styleGroundingRules.trim()]
-    const banned = (config.bannedTerms ?? []).map(x => x.trim()).filter(Boolean)
-    if (banned.length > 0) {
-      lines.push(`【本书禁用词（正文不得出现）】${banned.join('、')}`)
-      const pairs = Object.entries(config.replacements ?? {}).filter(([k, v]) => k.trim() && v)
-      if (pairs.length > 0) {
-        lines.push(`【替换约定】${pairs.map(([k, v]) => `${k}→${v}`).join('；')}`)
-      }
-    }
-    return lines.join('\n\n')
   }
 
   /**
@@ -733,7 +762,7 @@ ${current}`
    */
   private applyStyleGrounding(
     draft: string,
-    config: { bannedTerms?: string[]; replacements?: Record<string, string> },
+    config: { bannedTerms?: string[]; replacements?: Record<string, string>; legacyProfile: boolean },
     callbacks: CommandExecuteParams['callbacks'],
     context: CommandExecuteParams['context'],
   ): string {
@@ -747,7 +776,7 @@ ${current}`
         callbacks.log(`  🧹 已按项目词表替换禁用词（字数变化 ${diff >= 0 ? '-' : '+'}${Math.abs(diff)}）`)
       }
     }
-    const report = scanStyle(text, { bannedTerms: config.bannedTerms, replacements })
+    const report = scanStyle(text, { bannedTerms: config.bannedTerms, replacements, legacyProfile: config.legacyProfile })
     context.data.styleScan = report
     if (report.totalHits > 0) {
       const top = [...report.hits]
@@ -772,6 +801,7 @@ ${current}`
   private async ensureWordCount(
     draft: string,
     targetWords: number,
+    chapterInfo: ChapterInfo,
     systemRole: string,
     callbacks: CommandExecuteParams['callbacks'],
     context: CommandExecuteParams['context'],
@@ -795,7 +825,8 @@ ${current}`
       const continuePrompt = `你正在完成一章尚未写完的小说正文。下面是本章已经写好的部分，它的篇幅不足，需要你直接续写下去。
 
 【本章写作方向】
-${typeof this.chapterInfo === 'object' ? JSON.stringify(this.chapterInfo, null, 2) : String(this.chapterInfo)}
+${JSON.stringify({ ...chapterInfo, scenes: undefined }, null, 2)}
+${renderScenePlan(chapterInfo.scenes ?? [], targetWords)}
 
 【本章已写好的部分（全文）】
 ${result}
@@ -818,11 +849,12 @@ ${result}
             { maxTokens: estimateMaxTokens(Math.min(gap + 200, targetWords)) },
             context,
             this.modelId,
+            { sceneIds: this.experienceSceneIds.slice(Math.max(0, (chapterInfo.scenes?.length ?? 1) - 1)), stage: 'continuation' },
           )
         )
       } catch (e) {
         // 用户取消必须向上传播：吞掉的话，被取消的草稿仍会继续走 Gate 并入库
-        if (isWorkflowCancelled(e)) throw e
+        if (isWorkflowCancelled(e) || e instanceof AuthorCoreError) throw e
         callbacks.log(`  ⚠️ 续写补足失败，保留当前篇幅：${String(e)}`)
         return result
       }

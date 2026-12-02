@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>末班渡船 · 墨枢写作台（离线示例）</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #e3e5e8; --secondary: #c2c7ce; --muted: #9ca4ae; --line: #30343b;
+      --paper: #101113; --sand: #0a0a0b; --wash: #23262c; --accent: #4a9eff;
+      --panel: #141518; --choice: #1b3047; --selection: #162330; --active-ink: #a1cfff;
+      --on-accent: #07192e; --warm: #ecc094; --before: #282121; --before-line: #b58d8d;
+      --after: #192b25; --after-line: #92bda4;
+      --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", SimSun, serif;
+      font: 14px/1.5 "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      color: var(--ink); background: var(--sand);
+    }
+    :root[data-theme=paper] {
+      color-scheme: light;
+      --ink: #2c2c2b; --secondary: #51565b; --muted: #60666b; --line: #d4d5d1;
+      --paper: #fffdf6; --sand: #f3f1e8; --wash: #e8e7df; --accent: #225a96;
+      --panel: #f8f6ee; --choice: #dde7ef; --selection: #eef2f3; --active-ink: #184975;
+      --on-accent: #fff; --warm: #78431c; --before: #f7efeb; --before-line: #a77767;
+      --after: #edf4e9; --after-line: #78906d;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, textarea, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .5; }
+    button:focus-visible, summary:focus-visible, textarea:focus-visible, input:focus-visible,
+    [contenteditable]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .shell { height: 100vh; height: 100dvh; display: grid; grid-template-columns: clamp(174px, 16vw, 232px) minmax(0, 1fr) clamp(290px, 24vw, 370px); }
+    .rail, .center, .ref { min-width: 0; min-height: 0; }
+    .rail { background: var(--sand); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+    .brand { height: 69px; display: flex; align-items: center; gap: 11px; padding-inline: 21px; }
+    .brand b { font-size: 18px; letter-spacing: .08em; }
+    .nav-toggle { display: none; }
+    .seal { width: 32px; height: 32px; display: inline-grid; place-items: center; color: var(--active-ink); background: var(--choice); border-radius: 9px 9px 9px 2px; font: bold 20px var(--serif); }
+    .side-scroll { flex: 1; overflow: auto; padding: 4px 12px; }
+    .group { margin: 17px 8px 7px; color: var(--muted); font-size: 12px; font-weight: 600; }
+    .book { cursor: pointer; list-style: none; padding: 10px 9px; font-weight: 650; }
+    .book::before { content: "▸"; display: inline-block; margin-right: 8px; color: var(--muted); }
+    details[open] > .book::before { transform: rotate(90deg); }
+    .shelf { margin-left: 12px; border-left: 1px solid var(--line); padding-left: 10px; }
+    .subline { color: var(--muted); margin: 0 0 4px; padding: 3px 6px; font-size: 12px; }
+    .chapter, .tool { border: 0; background: none; text-align: left; border-radius: 6px; width: 100%; padding: 8px; }
+    .chapter { color: var(--active-ink); background: var(--choice); font-weight: 600; }
+    .tools { display: grid; }
+    .tool { display: flex; align-items: center; gap: 11px; color: var(--secondary); }
+    .tool:hover, .tab:hover, .quiet:hover, .chip:hover { background: var(--wash); }
+    .tool-icon { width: 21px; height: 22px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 4px; font-family: var(--serif); font-size: 12px; }
+    .offline { padding: 15px 19px; color: var(--muted); display: flex; align-items: center; gap: 8px; font-size: 12px; border-top: 1px solid var(--line); }
+    .offline::before { content: ""; width: 7px; height: 7px; background: var(--accent); border-radius: 50%; }
+    .offline .quiet { margin-left: auto; white-space: nowrap; }
+    .center { display: flex; flex-direction: column; background: var(--paper); }
+    .bar { min-height: 57px; padding: 8px clamp(12px,2vw,28px); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .crumb { font-size: 12px; color: var(--muted); }
+    .crumb strong { color: var(--ink); margin-left: 5px; font-weight: 600; }
+    .switch { padding: 3px; background: var(--wash); border-radius: 7px; display: flex; }
+    .switch button { border: 0; border-radius: 5px; padding: 3px 10px; font-size: 12px; color: var(--secondary); background: transparent; white-space: nowrap; }
+    .switch [aria-pressed=true] { background: var(--choice); color: var(--active-ink); }
+    .reader { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+    .page { max-width: 790px; margin: auto; padding: 34px clamp(18px,4vw,76px) 44px; }
+    .kicker { font-size: 12px; color: var(--accent); font-weight: 700; margin: 0 0 9px; }
+    h1 { font: 600 clamp(27px,3vw,42px)/1.24 var(--serif); letter-spacing: .04em; margin: 0 0 10px; }
+    .meta { color: var(--muted); font-size: 12px; margin: 0 0 25px; }
+    .manuscript { font: 17px/1.97 var(--serif); }
+    .manuscript p { margin: 0 0 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .manuscript .anchor { margin-left: -12px; margin-right: -10px; padding: 5px 9px 5px 10px; border-left: 2px solid var(--accent); background: var(--selection); }
+    .manuscript p[contenteditable="plaintext-only"] { outline: 1px dashed var(--muted); border-radius: 2px; }
+    .dock { min-height: 0; flex: 0 0 clamp(200px,32vh,345px); border-top: 1px solid var(--line); display: grid; grid-template-rows: auto minmax(0,1fr) auto; background: var(--panel); }
+    .dock-top, .ref-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px clamp(12px,2vw,25px) 6px; }
+    .dock h2, .ref h2 { font-size: 15px; margin: 0; font-weight: 650; }
+    .small { font-size: 12px; color: var(--muted); }
+    .log { overflow: auto; padding: 2px clamp(12px,2vw,25px) 7px; scrollbar-gutter: stable; }
+    .message { margin: 7px 0; font-size: 13px; line-height: 1.65; }
+    .message b { color: var(--accent); margin-right: 7px; }
+    .message.user b { color: var(--secondary); }
+    .compose { padding: 5px clamp(12px,2vw,25px) 10px; }
+    .chip, .quiet { background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 4px 9px; color: var(--secondary); font-size: 12px; }
+    .chip { margin-right: 4px; }
+    .entry { display: flex; gap: 5px; align-items: center; margin-top: 6px; padding: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: 7px; }
+    .entry input { flex: 1; min-width: 0; border: 0; padding: 3px 5px; font-size: 13px; background: transparent; }
+    .entry input::placeholder { color: var(--muted); }
+    .primary { border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); padding: 5px 11px; font-size: 12px; }
+    .primary:hover { filter: brightness(1.1); }
+    .ref { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+    .ref-top { min-height: 57px; border-bottom: 1px solid var(--line); padding: 8px 16px; }
+    .tabs { display: flex; gap: 2px; padding: 7px; border-bottom: 1px solid var(--line); }
+    .tab { flex: 1; border: 0; padding: 5px 1px; font-size: 12px; border-radius: 5px; color: var(--muted); background: none; white-space: nowrap; }
+    .tab[aria-selected=true] { background: var(--choice); color: var(--active-ink); font-weight: 650; }
+    .ref-content { flex: 1; min-height: 0; overflow: auto; padding: 19px 16px; }
+    .ref-content article { margin-bottom: 12px; padding: 13px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); }
+    .ref-content h3 { margin: 0 0 10px; font-size: 18px; }
+    .ref-content h4 { margin: 0 0 5px; font-size: 13px; }
+    .ref-content p { margin: 3px 0; line-height: 1.7; font-size: 13px; }
+    .ref-content .type { color: var(--muted); font-size: 11px; }
+    .ref-content ol { margin: 4px 0 8px 19px; padding: 0; font-size: 13px; }
+    .ref-content li { padding: 4px 0; }
+    .secret { margin-top: 9px; color: var(--warm); }
+    .secret summary { cursor: pointer; font-size: 12px; text-decoration: underline; }
+    .ref-foot { padding: 9px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+    .diff { margin: 5px 0 10px; padding: 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); font-size: 13px; }
+    .diff h3 { margin: 0 0 6px; font-size: 13px; }
+    .before, .after { margin: 4px 0; padding: 5px 8px; border-left: 2px solid; }
+    .before { border-color: var(--before-line); background: var(--before); }
+    .after { border-color: var(--after-line); background: var(--after); }
+    .diff label { display: block; font-size: 11px; color: var(--secondary); }
+    .diff [role=status] { margin: 4px 0; }
+    .actions { display: flex; gap: 5px; margin-top: 5px; }
+    [hidden] { display: none !important; }
+    @media(max-width: 980px) and (min-width: 721px) {
+      .shell { grid-template-columns: 145px minmax(0,1fr) 246px; }
+      .brand { padding-inline: 12px; } .rail .offline { padding-inline: 10px; }
+      .side-scroll { padding-inline: 6px; } .ref-content { padding: 13px 9px; }
+      .page { padding: 22px 20px; } .dock { flex-basis: 34vh; }
+    }
+    @media(max-width: 720px) {
+      .shell { grid-template-columns: minmax(0,1fr); grid-template-rows: 40px minmax(0,1fr) clamp(148px,26dvh,225px); }
+      .rail { flex-direction: row; align-items: center; border: 0; border-bottom: 1px solid var(--line); justify-content: space-between; }
+      .brand { height: auto; padding: 0 10px; } .brand b { font-size: 14px; }
+      .seal { width: 24px; height: 24px; font-size: 14px; }
+      .nav-toggle { display: inline-block; margin-left: 2px; }
+      .side-scroll { display: none; }
+      .rail.mobile-open .side-scroll { display: block; position: absolute; z-index: 2; top: 40px; left: 5px; width: min(235px,85vw); max-height: 55dvh; overflow: auto; padding: 2px 10px 12px; background: var(--sand); border: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+      .offline { border: 0; padding: 0 10px; }
+      .dock { flex-basis: clamp(141px,22dvh,206px); }
+      .dock-top { padding-top: 5px; } .compose { padding: 2px 10px 5px; }
+      .bar { min-height: 40px; } .page { padding: 14px 19px 24px; }
+      .ref { border-left: 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 68px minmax(0,1fr); grid-template-rows: 32px minmax(0,1fr); }
+      .ref-top { min-height: 0; padding: 2px 6px; justify-content: center; border: 0; }
+      .ref-top .small, .ref-foot { display: none; }
+      .tabs { grid-column: 2; padding: 1px; }
+      .ref-content { grid-column: 1 / -1; padding: 6px 12px; border-top: 1px solid var(--line); }
+      .ref-content h3 { font-size: 14px; margin-bottom: 4px; } .ref-content article { padding: 8px; }
+    }
+    @media(max-width: 380px) {
+      .brand { gap: 5px; } .offline { gap: 4px; padding-inline: 5px; }
+      .ref { grid-template-columns: 48px minmax(0,1fr); }
+    }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail" id="rail" aria-label="项目和工具">
+    <div class="brand"><span class="seal" aria-hidden="true">墨</span><b>墨枢</b><button type="button" id="navToggle" class="quiet nav-toggle" aria-expanded="false" aria-controls="navigation">项目与工具</button></div>
+    <div class="side-scroll" id="navigation">
+      <p class="group">项目</p>
+      <details open>
+        <summary class="book">末班渡船</summary>
+        <div class="shelf"><p class="subline">手稿</p><button class="chapter" id="gotoChapter" type="button">第 1 章 · 返程联</button></div>
+      </details>
+      <p class="group">创作工具</p>
+      <nav class="tools" aria-label="创作工具">
+        <button class="tool" data-open="outline"><span class="tool-icon">纲</span>章纲</button>
+        <button class="tool" data-open="synopsis"><span class="tool-icon">书</span>全书总纲</button>
+        <button class="tool" data-open="material"><span class="tool-icon">材</span>素材库</button>
+        <button class="tool" data-open="world"><span class="tool-icon">世</span>世界设定</button>
+        <button class="tool" data-open="rules"><span class="tool-icon">规</span>规则</button>
+        <button class="tool" data-open="review"><span class="tool-icon">审</span>审稿</button>
+      </nav>
+    </div>
+    <div class="offline">离线示例<button type="button" class="quiet" id="toggleTheme" aria-pressed="false">纸色</button></div>
+  </aside>
+
+  <main class="center">
+    <header class="bar">
+      <div class="crumb">末班渡船 <span aria-hidden="true">/</span> 手稿 <strong>第 1 章</strong></div>
+      <div class="switch" role="group" aria-label="正文模式">
+        <button type="button" id="readMode" aria-pressed="true">阅读</button>
+        <button type="button" id="editMode" aria-pressed="false">编辑</button>
+      </div>
+    </header>
+    <div class="reader" id="reader" tabindex="0" aria-label="章节正文">
+      <div class="page">
+        <p class="kicker">第一章</p><h1>返程联</h1>
+        <p class="meta"><span id="count"></span> · 第三人称限知，跟随林岑</p>
+        <div id="manuscript" class="manuscript">
+          <p>东平码头最后一班船还剩三分钟开航。林岑把铁链提到膝盖高，后面有人催，他让那人先钻过去，自己回头找阿芹。</p>
+          <p>她在检票桌边上。桌角压着张新贴的告示，浆糊还白着。他昨晚亲手抄的那行字，今早已经给人摸卷了边。</p>
+          <p class="anchor" id="anchor">阿芹从蓝色票夹里抽出两联船票，沿着齿孔撕下返程联。林岑看见她把那一小张纸折起来。</p>
+          <p>“来得及。”他朝她伸手。她把去程联递过来。他只好低下头，在该撕的地方撕了一下。船铃响时，那一声几乎听不见。</p>
+        </div>
+      </div>
+    </div>
+
+    <section class="dock" aria-labelledby="chatTitle">
+      <div class="dock-top"><h2 id="chatTitle">AI 对话</h2><span class="small">当前章 · 选中段落</span></div>
+      <div class="log" id="log" role="log" aria-live="polite">
+        <div class="message"><b>墨枢</b>已定位林岑看见阿芹撕票的段落。可预览一次扩写，比较改动后采纳。</div>
+      </div>
+      <form class="compose" id="chatForm">
+        <button type="button" class="chip" id="expand">＋ 扩写选段</button>
+        <button type="button" class="chip" id="jump">定位选段</button>
+        <div class="entry"><input id="instruction" aria-label="对话指令" placeholder="输入“扩写选段”试用预设指令" autocomplete="off"><button class="primary" type="submit">发送</button></div>
+      </form>
+    </section>
+  </main>
+
+  <aside class="ref" aria-labelledby="referenceTitle">
+    <div class="ref-top"><h2 id="referenceTitle">参考</h2><span class="small">第 1 章 · 返程联</span></div>
+    <div class="tabs" role="tablist" aria-label="参考资料类别">
+      <button class="tab" role="tab" id="tab-outline" aria-controls="panel-outline" aria-selected="true">章纲</button>
+      <button class="tab" role="tab" id="tab-synopsis" aria-controls="panel-synopsis" aria-selected="false">总纲</button>
+      <button class="tab" role="tab" id="tab-material" aria-controls="panel-material" aria-selected="false">素材</button>
+      <button class="tab" role="tab" id="tab-world" aria-controls="panel-world" aria-selected="false">世界</button>
+      <button class="tab" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false">规则</button>
+      <button class="tab" role="tab" id="tab-review" aria-controls="panel-review" aria-selected="false">审稿</button>
+    </div>
+    <section class="ref-content" role="tabpanel" id="panel-outline" aria-labelledby="tab-outline" tabindex="0">
+      <h3>检票桌旁</h3>
+      <article><h4>本场任务</h4><p>林岑等阿芹登船，却只收到一张去程联。让读者记住撕票，暂且猜不透她的打算。</p></article>
+      <article><h4>叙述顺序</h4><ol><li>环境 · 40–70 字。开航铃尚未响，通道待封。</li><li>行动 · 80–120 字。林岑看见阿芹撕下、折起返程联。</li><li>对话 · 35–55 字。他伸手催她，她递过去程联。</li></ol><p class="type">局部试写使用行动节拍，字数为编排建议。</p></article>
+      <article><h4>视角约束</h4><p>林岑看得见票和手上的动作，只能猜测她还会不会乘船。</p></article>
+    </section>
+    <section class="ref-content" role="tabpanel" id="panel-synopsis" aria-labelledby="tab-synopsis" tabindex="0" hidden>
+      <h3>末班渡船 · 全书总纲</h3>
+      <article><h4>主线</h4><p>东平码头即将停航。检票员林岑原以为每天过手的票只管一趟往返，最后几天里，他才看清是谁替谁留了回程。</p></article>
+      <article><h4>开篇与回收</h4><p>首章让读者看见阿芹撕票。中段再访老乘客，让不同的人说起最后一班船。停航日重回检票桌，交代这张返程联的去向。</p></article>
+    </section>
+    <section class="ref-content" role="tabpanel" id="panel-material" aria-labelledby="tab-material" tabindex="0" hidden>
+      <h3>本场引用</h3>
+      <article><p class="type">事件材料</p><h4>阿芹撕票</h4><p>阿芹撕开两联船票，把去程联交给林岑。折起的返程联从他视线里消失。</p><details class="secret"><summary>查看作者全貌（含未揭示信息）</summary><p>阿芹将返程联留给弟弟。此段仅在作者视图展示，本场正文使用林岑可见的动作。</p></details></article>
+      <article><p class="type">人物</p><h4>林岑 · 阿芹</h4><p>林岑负责检票，能认出票联。阿芹拿着自己的蓝色票夹。</p></article>
+      <article><p class="type">物件</p><h4>蓝色票夹 · 两联船票</h4><p>去程联和返程联由一排齿孔连着，票夹内格可容一张对折的小票。</p></article>
+    </section>
+    <section class="ref-content" role="tabpanel" id="panel-world" aria-labelledby="tab-world" tabindex="0" hidden>
+      <h3>东平码头</h3><article><h4>检票口的位置</h4><p>从候船处进入跳板只经过一张检票桌。铁链拦在通道口，开航铃由船上拉响。</p></article><article><h4>林岑能看见什么</h4><p>桌沿能挡住手指向下的小动作，没挡住阿芹贴近胸口的票夹。听到船铃时，两人都在桌旁。</p></article>
+    </section>
+    <section class="ref-content" role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" tabindex="0" hidden>
+      <h3>本书规则</h3><article><p class="type">票务 · 书内硬规则</p><h4>开航后船票不得改签</h4><p>触发条件是这班船已开航。检查涉及改签的行为时核对发生时刻，本场未明示改签。</p></article><article><p class="type">当前章 · 披露限制</p><h4>返程联去向暂缓揭示</h4><p>读者随林岑目击动作。写作材料仅提供这个视角可见的细节。</p></article>
+    </section>
+    <section class="ref-content" role="tabpanel" id="panel-review" aria-labelledby="tab-review" tabindex="0" hidden>
+      <h3>审稿对照</h3><article><p class="type">离线示例 · 待核对</p><h4>本章视角与章纲</h4><p>比对撕票段，检查是否替阿芹解释了动机。选定结尾仍应是开航铃响。</p><button class="quiet" id="locateReview" type="button">定位撕票段</button></article><article><h4>书内规则</h4><p>如后续新增改签行为，交给票务规则核对。正式报告应记录所审稿件版本。</p></article>
+    </section>
+    <div class="ref-foot">本章参考 · 仅在此页演示</div>
+  </aside>
+</div>
+<script>
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const paragraphs = [...document.querySelectorAll('#manuscript p')];
+  const tabs = [...document.querySelectorAll('.tab')];
+  const anchor = byId('anchor');
+  const original = anchor.innerText;
+  const expanded = '阿芹从蓝色票夹里抽出两联船票，拇指按在齿孔上。纸从中间裂开，最后一齿没断。她低下头，两手错开一点，轻轻一扯。返程联落在桌上。林岑刚认出那个“返”字，她的食指就盖住了它。等她把手挪开，纸已经折好，拢进了掌心。';
+  const transcript = byId('log');
+  byId('toggleTheme').onclick = event => {
+    const paper = document.documentElement.dataset.theme !== 'paper';
+    document.documentElement.dataset.theme = paper ? 'paper' : 'dark';
+    event.currentTarget.setAttribute('aria-pressed', String(paper));
+  };
+  let pending = null;
+  let lastApplied = null;
+  function docSnapshot() { return JSON.stringify(paragraphs.map(p => p.innerText)); }
+  function countChars(value) { return Array.from(value.replace(/\s/gu,'')).length; }
+  function updateCount() {
+    const chars = paragraphs.reduce((n, p) => n + countChars(p.innerText), 0);
+    byId('count').textContent = chars + ' 字（含标点）';
+  }
+  function selectTab(key, focus = false) {
+    tabs.forEach(tab => {
+      const active = tab.id === 'tab-' + key;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      byId(tab.getAttribute('aria-controls')).hidden = !active;
+      if (active && focus) tab.focus({preventScroll:true});
+    });
+  }
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => selectTab(tab.id.slice(4)));
+    tab.addEventListener('keydown', event => {
+      let next;
+      if (event.key === 'ArrowRight') next = (i + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') next = (i + tabs.length - 1) % tabs.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tabs.length - 1;
+      else return;
+      event.preventDefault();
+      selectTab(tabs[next].id.slice(4), true);
+    });
+  });
+  function setNav(open) {
+    byId('rail').classList.toggle('mobile-open', open);
+    byId('navToggle').setAttribute('aria-expanded', String(open));
+  }
+  byId('navToggle').onclick = () => setNav(byId('navToggle').getAttribute('aria-expanded') !== 'true');
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && byId('rail').classList.contains('mobile-open')) {
+      setNav(false); byId('navToggle').focus();
+    }
+  });
+  document.querySelectorAll('[data-open]').forEach(button => {
+    button.addEventListener('click', () => { selectTab(button.dataset.open); setNav(false); });
+  });
+  function setMode(edit) {
+    byId('readMode').setAttribute('aria-pressed', String(!edit));
+    byId('editMode').setAttribute('aria-pressed', String(edit));
+    paragraphs.forEach(p => p.setAttribute('contenteditable', edit ? 'plaintext-only' : 'false'));
+  }
+  byId('readMode').onclick = () => setMode(false);
+  byId('editMode').onclick = () => setMode(true);
+  byId('manuscript').addEventListener('input', updateCount);
+  function locate() {
+    const reader = byId('reader');
+    reader.scrollTop += anchor.getBoundingClientRect().top - reader.getBoundingClientRect().top - 12;
+  }
+  byId('jump').onclick = locate;
+  byId('locateReview').onclick = locate;
+  byId('gotoChapter').onclick = () => { byId('reader').scrollTop = 0; setNav(false); };
+  function message(speaker, text) {
+    const item = document.createElement('div');
+    item.className = 'message' + (speaker === '你' ? ' user' : '');
+    const who = document.createElement('b');
+    who.textContent = speaker;
+    item.append(who, document.createTextNode(text));
+    transcript.append(item);
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+  function reviewDraft() {
+    if (pending) { pending.card.scrollIntoView({ block:'nearest' }); return; }
+    if (anchor.innerText !== original) {
+      message('墨枢', '离线扩写仅适用于初始撕票段。可以撤回上次采纳，或在编辑模式恢复该段后重试。');
+      return;
+    }
+    message('你', '依据本章行动节拍扩写撕票段，保留林岑视角。');
+    const card = document.createElement('div');
+    card.className = 'diff';
+    card.innerHTML = '<h3>待采纳 · 仅替换撕票段</h3><div class="before"><label>原文</label></div><div class="after"><label>建议稿</label></div><p role="status"></p><div class="actions"><button class="primary" type="button" data-action="accept">采纳扩写</button><button class="quiet" type="button" data-action="discard">放弃</button></div>';
+    card.querySelector('.before').append(document.createTextNode(original));
+    card.querySelector('.after').append(document.createTextNode(expanded));
+    const status = card.querySelector('[role=status]');
+    status.textContent = '本段 ' + countChars(original) + ' → ' + countChars(expanded) + ' 字 · 其余段落保留原文';
+    pending = { card, before: docSnapshot() };
+    const actions = card.querySelector('.actions');
+    card.querySelector('[data-action=discard]').onclick = () => {
+      actions.replaceChildren();
+      status.textContent = '已放弃。';
+      pending = null;
+    };
+    card.querySelector('[data-action=accept]').onclick = () => {
+      actions.replaceChildren();
+      if (docSnapshot() !== pending.before) {
+        status.textContent = '章节已编辑，这份差异已过期。可基于当前稿重新预览。';
+        pending = null;
+        return;
+      }
+      anchor.textContent = expanded;
+      pending = null;
+      lastApplied = { after: docSnapshot(), oldText: original };
+      updateCount();
+      status.textContent = '已采纳，正文已更新。';
+      const undo = document.createElement('button');
+      undo.type = 'button'; undo.className = 'quiet'; undo.textContent = '撤回这次扩写';
+      undo.onclick = () => {
+        if (!lastApplied || docSnapshot() !== lastApplied.after) {
+          status.textContent = '采纳后正文已有编辑。请核对当前稿，撤回未覆盖正文。';
+          return;
+        }
+        anchor.textContent = lastApplied.oldText;
+        lastApplied = null;
+        updateCount();
+        status.textContent = '已撤回，原段落已恢复。';
+        undo.remove();
+      };
+      actions.append(undo);
+    };
+    transcript.append(card);
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+  byId('expand').onclick = reviewDraft;
+  byId('chatForm').onsubmit = event => {
+    event.preventDefault();
+    const input = byId('instruction');
+    const query = input.value.trim();
+    if (!query) return;
+    input.value = '';
+    if (query === '扩写选段') reviewDraft();
+    else { message('你', query); message('墨枢', '此页提供离线演示，输入“扩写选段”可查看并采纳预置差异。'); }
+  };
+  selectTab('outline');
+  updateCount();
+</script>
+</body>
+</html>

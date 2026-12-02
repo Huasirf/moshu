@@ -1,370 +1,147 @@
-import { useEffect, useRef, useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, Bot, ChevronLeft, Circle, LoaderCircle, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAgentStore } from '../../../stores/agent-store'
-import { useLayoutStore } from '../../../stores/layout-store'
+import { useProjectStore } from '../../../stores/project-store'
 import AgentMessage from './AgentMessage'
 import AgentInputBox from './AgentInputBox'
-import WindowedList from '../../ui/WindowedList'
 import { formatRelativeTime } from '../../../utils/time'
-import { useProjectStore } from '../../../stores/project-store'
+import './agent-workbench.css'
 
-/**
- * 对话区域主组件
- * - 空状态：居中显示欢迎词 + 输入框 + 最近会话（参考 agent1.html pt-[30vh] 设计）
- * - 有会话：消息列表 + 底部固定输入框
- */
-export default function AgentConversation() {
-  // 项目切换时重渲染，让会话按当前项目过滤
-  useProjectStore(s => s.currentProject?.path)
-  // 精确订阅原始值：无 selector 的整 store 订阅会让本组件在每个流式批次都重渲染
-  const showHistory = useAgentStore(s => s.showHistory)
-  const isEmpty = useAgentStore(s => {
-    const conv = s.conversations.find(c => c.id === s.activeConversationId)
-    return !conv || conv.messages.length === 0
-  })
-
-  // 历史面板模式
-  if (showHistory) {
-    return <AgentHistoryPanel />
-  }
-
-  // 空状态（无活跃会话）
-  if (isEmpty) {
-    return <EmptyState />
-  }
-
-  // 有消息的对话视图
-  return <ActiveConversation />
+interface ScrollPosition {
+  top: number
+  follow: boolean
+  start: number
 }
 
-// ===== 空状态视图 =====
+const savedScroll = new Map<string, ScrollPosition>()
+const expandedEvents = new Set<string>()
 
-function EmptyState() {
+export default function AgentConversation({ embedded = false }: { embedded?: boolean }) {
   const { t } = useTranslation('panels')
-  const conversations = useAgentStore(s => s.conversations)
-  const selectConversation = useAgentStore(s => s.selectConversation)
-  const projectPath = useProjectStore(s => s.currentProject?.path)
-  // 取最近 3 条历史会话（不包含当前空会话）
-  const recentConvs = conversations
-    .filter(c => c && c.projectPath === projectPath && c.messages.length > 0)
-    .slice(0, 3)
+  const path = useProjectStore(state => state.currentProject?.path)
+  const thread = useAgentStore(state => state.getActiveConversation())
+  const showHistory = useAgentStore(state => state.showHistory)
+  const events = thread?.events
+  const status = thread?.status
+  const id = thread?.id
 
-
-
-  return (
-    <div className="h-full overflow-y-auto">
-      <div
-        className="px-4"
-        style={{ paddingTop: 'max(22vh, 48px)', paddingBottom: 24 }}
-      >
-        {/* 标题 */}
-        <div className="mb-1 pl-1 text-base font-semibold" style={{ color: 'var(--color-text)' }}>
-          墨枢
-        </div>
-        {/* 副标题 */}
-        <div className="mb-3 pl-1 text-xs" style={{ color: 'var(--color-text-muted)' }}>
-          {t('agentConversation.welcomeSubtitle1')} <code className="px-1 py-0.5 rounded text-[0.68rem]" style={{ backgroundColor: 'var(--color-hover)', color: 'var(--color-accent)' }}>/</code> {t('agentConversation.welcomeSubtitle2')} <code className="px-1 py-0.5 rounded text-[0.68rem]" style={{ backgroundColor: 'var(--color-hover)', color: 'var(--color-accent)' }}>@</code> {t('agentConversation.welcomeSubtitle3')}
-        </div>
-
-        {/* 输入框 */}
-        <AgentInputBox />
-        <p className="mt-3 text-xs leading-relaxed text-[var(--color-text-muted)]">{t('storyRevision.hint')}</p>
-
-
-
-        {/* 最近会话（如有） */}
-        {recentConvs.length > 0 && (
-          <div className="mt-6">
-            <div className="flex flex-col gap-0">
-              {recentConvs.map(conv => (
-                <RecentConversationItem
-                  key={conv.id}
-                  title={conv.title}
-                  updatedAt={conv.updatedAt}
-                  onClick={() => selectConversation(conv.id)}
-                  onDelete={() => useAgentStore.getState().deleteConversation(conv.id)}
-                />
-              ))}
-            </div>
-            {conversations.filter(c => c.messages.length > 0).length > 3 && (
-              <button
-                onClick={() => useAgentStore.getState().setShowHistory(true)}
-                className="mt-4 text-left text-xs transition-all hover:underline"
-                style={{ color: 'var(--color-text-muted)' }}
-                onMouseEnter={e => (e.currentTarget.style.opacity = '0.8')}
-                onMouseLeave={e => (e.currentTarget.style.opacity = '1')}
-              >
-                {t('agentConversation.viewAllConversations')}
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* 底部提示 */}
-        <div className="pt-8 text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
-          {t('agentConversation.aiDisclaimer')}
-        </div>
-      </div>
-    </div>
-  )
+  return <div className="agent-thread">
+    {showHistory ? <AgentHistoryPanel /> : events?.length && id ? (
+      <EventStream key={id} threadId={id} />
+    ) : <div className="agent-thread-empty">
+      <div className="agent-thread-empty-mark"><Bot size={22} strokeWidth={1.5} /></div>
+      <h2>{t('agentThread.emptyTitle')}</h2>
+      <p>{t(path ? (thread?.chapterNumber ? 'agentThread.chapterHint' : 'agentThread.bookHint') : 'agentThread.noProject')}</p>
+    </div>}
+    {status === 'waiting_approval' && !showHistory && <div className="agent-thread-attention" role="status">
+      <span className="agent-thread-dot agent-thread-dot--waiting_approval" />
+      {t('agentThread.pauseOnApproval')}
+    </div>}
+    {!embedded && <div className="agent-thread-legacy-composer"><AgentInputBox /></div>}
+  </div>
 }
 
-// ===== 活跃对话视图 =====
-
-function ActiveConversation() {
+function EventStream({ threadId }: { threadId: string }) {
   const { t } = useTranslation('panels')
-  const messages = useAgentStore(s => s.conversations.find(c => c.id === s.activeConversationId)?.messages)
-  const generating = useAgentStore(s => s.generating)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const [isAtBottom, setIsAtBottom] = useState(true)
-
-  // 消息变化时自动滚动到底部。
-  // 流式期间用即时滚动：smooth 动画在每个批次互相打断，滚动抖动且叠加合成开销；
-  // 依赖用「条数 + 最后一条长度」原始值，避免 messages 数组引用变化带来的多余触发
-  const lastContentLen = messages?.length ? messages[messages.length - 1].content.length : 0
-  useEffect(() => {
-    const el = scrollRef.current
-    if (isAtBottom && el) {
-      el.scrollTop = el.scrollHeight
+  const [initial] = useState(() => savedScroll.get(threadId))
+  const scroll = useRef<HTMLDivElement>(null)
+  const stream = useRef<HTMLDivElement>(null)
+  const follow = useRef(initial?.follow ?? true)
+  const [atBottom, setAtBottom] = useState(initial?.follow ?? true)
+  const events = useAgentStore(state => state.getActiveConversation()?.events)
+  const status = useAgentStore(state => state.getActiveConversation()?.status)
+  const [visibleStart, setVisibleStart] = useState(Math.min(initial?.start ?? Infinity, Math.max(0, (events?.length ?? 0) - 100)))
+  const beforeReveal = useRef<{ height: number; top: number }>(null)
+  useLayoutEffect(() => {
+    const area = scroll.current
+    const content = stream.current
+    if (!area || !content) return
+    let restored = false
+    const resize = () => {
+      if (!area.clientHeight) return
+      if (follow.current) area.scrollTop = area.scrollHeight
+      else if (!restored) area.scrollTop = initial?.top ?? 0
+      restored = true
     }
-  }, [messages?.length, lastContentLen, generating, isAtBottom])
+    resize()
+    const observe = new ResizeObserver(resize)
+    observe.observe(content)
+    observe.observe(area)
+    return () => { observe.disconnect() }
+  }, [initial])
 
-  // 监听滚动位置判断是否在底部
-  const handleScroll = () => {
-    const el = scrollRef.current
-    if (!el) return
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    setIsAtBottom(distanceFromBottom < 60)
+  useLayoutEffect(() => {
+    const area = scroll.current
+    if (area?.clientHeight && beforeReveal.current) {
+      const previous = beforeReveal.current
+      beforeReveal.current = null
+      area.scrollTop = previous.top + area.scrollHeight - previous.height
+    }
+    if (area?.clientHeight && follow.current) area.scrollTop = area.scrollHeight
+  }, [events, status, visibleStart])
+
+  const trackScroll = () => {
+    const area = scroll.current
+    if (!area?.clientHeight) return
+    const atEnd = area.scrollHeight - area.scrollTop - area.clientHeight < 56
+    follow.current = atEnd
+    setAtBottom(atEnd)
+    savedScroll.set(threadId, { top: area.scrollTop, follow: atEnd, start: visibleStart })
   }
 
-  /** 跳转到底部 */
-  const scrollToBottom = () => {
-    scrollRef.current?.scrollTo({
-      top: scrollRef.current.scrollHeight,
-      behavior: 'smooth',
-    })
+  const jump = () => {
+    const area = scroll.current
+    if (!area) return
+    follow.current = true
+    area.scrollTop = area.scrollHeight
+    trackScroll()
   }
 
-  if (!messages) return null
-
-  return (
-    <div className="flex flex-col h-full relative">
-      {/* 消息列表滚动区 */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-4 py-4"
-      >
-        <div className="flex flex-col">
-          {messages
-            .filter(m => m.role !== 'system')
-            .map(msg => (
-              <AgentMessage key={msg.id} message={msg} />
-            ))}
-        </div>
-        {/* 底部空间 */}
-        <div className="h-4" />
-      </div>
-
-      {/* 跳到底部浮动按钮 */}
-      {!isAtBottom && (
-        <button
-          onClick={scrollToBottom}
-          className="absolute z-10 flex items-center justify-center w-7 h-7 rounded-full shadow-md transition-all"
-          style={{
-            right: 16,
-            bottom: 100,
-            backgroundColor: 'var(--color-sidebar)',
-            border: '1px solid var(--color-border)',
-            color: 'var(--color-text-secondary)',
-          }}
-          title={t('agentConversation.scrollToBottom')}
-          onMouseEnter={e => {
-            e.currentTarget.style.borderColor = 'var(--color-accent)'
-            e.currentTarget.style.color = 'var(--color-accent)'
-          }}
-          onMouseLeave={e => {
-            e.currentTarget.style.borderColor = 'var(--color-border)'
-            e.currentTarget.style.color = 'var(--color-text-secondary)'
-          }}
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 5v14M19 12l-7 7-7-7" />
-          </svg>
-        </button>
-      )}
-
-      {/* 底部工具栏 + 输入区 */}
-      <div
-        className="flex-shrink-0 px-3 pb-3 pt-2"
-        style={{ borderTop: '1px solid var(--color-border)' }}
-      >
-        <AgentToolbar />
-        <AgentInputBox />
+  return <div className="agent-stream-wrap">
+    <div ref={scroll} onScroll={trackScroll} className="agent-stream-scroll"
+      tabIndex={0} aria-label={t('agentThread.openThread')}>
+      <div ref={stream} className="agent-stream-content">
+        {visibleStart > 0 && <button type="button" className="agent-thread-load" onClick={() => {
+          const area = scroll.current
+          if (area) beforeReveal.current = { height: area.scrollHeight, top: area.scrollTop }
+          setVisibleStart(Math.max(0, visibleStart - 100))
+        }}>{t('agentThread.olderEvents')}</button>}
+        {events?.slice(visibleStart).map(event => <AgentMessage key={event.id} event={event} details={expandedEvents} />)}
+        {(status === 'running' || status === 'queued') && <div className="agent-thread-running" role="status">
+          {status === 'running' ? <LoaderCircle size={14} className="tool-spinner" /> : <Circle size={12} />}
+          {t('agentThread.' + status)}
+        </div>}
       </div>
     </div>
-  )
+    {!atBottom && <button type="button" className="agent-stream-jump" onClick={jump}>
+      <ArrowDown size={14} />{t('agentConversation.scrollToBottom')}
+    </button>}
+  </div>
 }
-
-// ===== Agent 底部工具栏（小说创作场景） =====
-
-/**
- * 重构后的工具栏：贴合小说创作场景
- * 左侧：快速引用按钮（架构、角色、蓝图）
- * 右侧：打开 AI 输出面板按钮
- */
-function AgentToolbar() {
-  const { t } = useTranslation('panels')
-  const openRightPanel = useLayoutStore(s => s.openRightPanel)
-
-  return (
-    <div className="flex items-center justify-end mb-1.5">
-
-      {/* 右侧：打开 AI 输出面板 */}
-      <button
-        onClick={() => openRightPanel('ai-output')}
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all select-none"
-        style={{
-          color: 'var(--color-text-muted)',
-          border: '1px solid var(--color-border)',
-        }}
-        title={t('agentConversation.switchToAIOutput')}
-        onMouseEnter={e => {
-          e.currentTarget.style.backgroundColor = 'var(--color-hover)'
-          e.currentTarget.style.color = 'var(--color-text)'
-        }}
-        onMouseLeave={e => {
-          e.currentTarget.style.backgroundColor = 'transparent'
-          e.currentTarget.style.color = 'var(--color-text-muted)'
-        }}
-      >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-        </svg>
-        {t('agentConversation.aiWorkflow')}
-      </button>
-    </div>
-  )
-}
-
-// ===== 历史面板 =====
 
 function AgentHistoryPanel() {
   const { t } = useTranslation('panels')
-  const conversations = useAgentStore(s => s.conversations)
-  const activeConversationId = useAgentStore(s => s.activeConversationId)
-  const selectConversation = useAgentStore(s => s.selectConversation)
-  const deleteConversation = useAgentStore(s => s.deleteConversation)
-  const setShowHistory = useAgentStore(s => s.setShowHistory)
-  const projectPath = useProjectStore(s => s.currentProject?.path)
-
-  // 按更新时间倒序排列
-  const sorted = conversations.filter(c => c.projectPath === projectPath).sort((a, b) => b.updatedAt - a.updatedAt)
-
-  return (
-    <div className="flex flex-col h-full">
-      {/* 面板标题 */}
-      <div
-        className="flex items-center justify-between px-3 py-2 flex-shrink-0"
-        style={{ borderBottom: '1px solid var(--color-border)' }}
-      >
-        <span className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('agentConversation.allConversations')}
-        </span>
-        <button
-          onClick={() => setShowHistory(false)}
-          className="text-xs px-2 py-0.5 rounded transition-colors"
-          style={{ color: 'var(--color-text-muted)' }}
-          onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'var(--color-hover)')}
-          onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
-        >
-          {t('agentConversation.close')}
+  const conversations = useAgentStore(state => state.conversations)
+  const activeId = useAgentStore(state => state.activeConversationId)
+  const path = useProjectStore(state => state.currentProject?.path)
+  const current = conversations.filter(thread => thread.projectPath === path).sort((a, b) => b.updatedAt - a.updatedAt)
+  return <div className="agent-thread-history">
+    <header>
+      <button type="button" onClick={() => useAgentStore.getState().setShowHistory(false)}
+        aria-label={t('agentConversation.close')}><ChevronLeft size={16} /></button>
+      <strong>{t('agentConversation.allConversations')}</strong>
+    </header>
+    {current.length ? <ul>
+      {current.map(thread => <li key={thread.id}>
+        <button type="button" className="agent-history-title" aria-current={activeId === thread.id ? 'true' : undefined}
+          onClick={() => useAgentStore.getState().selectConversation(thread.id)}>
+          <span>{thread.title}</span><small>{formatRelativeTime(thread.updatedAt)}</small>
         </button>
-      </div>
-
-      {/* 会话列表（窗口化：会话很多时只渲染视口内的行） */}
-      <div className="flex-1 overflow-y-auto px-2 py-2">
-        {sorted.length === 0 ? (
-          <div className="flex items-center justify-center h-24 text-xs" style={{ color: 'var(--color-text-muted)' }}>
-            {t('agentConversation.noConversations')}
-          </div>
-        ) : (
-          <WindowedList
-            items={sorted}
-            itemHeight={28}
-            renderItem={(conv) => (
-              <RecentConversationItem
-                title={conv.title}
-                updatedAt={conv.updatedAt}
-                isActive={conv.id === activeConversationId}
-                onClick={() => selectConversation(conv.id)}
-                onDelete={() => deleteConversation(conv.id)}
-              />
-            )}
-          />
-        )}
-      </div>
-    </div>
-  )
+        <button type="button" title={t('agentConversation.deleteConversation')} aria-label={t('agentConversation.deleteConversation')}
+          disabled={thread.status === 'queued' || thread.status === 'running' || thread.status === 'waiting_approval'}
+          onClick={() => useAgentStore.getState().deleteConversation(thread.id)}><Trash2 size={13} /></button>
+      </li>)}
+    </ul> : <p>{t('agentConversation.noConversations')}</p>}
+  </div>
 }
-
-// ===== 最近会话列表项 =====
-
-function RecentConversationItem({
-  title,
-  updatedAt,
-  isActive,
-  onClick,
-  onDelete,
-}: {
-  title: string
-  updatedAt: number
-  isActive?: boolean
-  onClick: () => void
-  onDelete: () => void
-}) {
-  const { t } = useTranslation('panels')
-  return (
-    <button
-      onClick={onClick}
-      className="group w-full flex flex-row items-center justify-between overflow-hidden rounded py-1.5 text-left px-2 box-border transition-colors"
-      style={{ backgroundColor: isActive ? 'var(--color-hover)' : 'transparent' }}
-      onMouseEnter={e => { if (!isActive) e.currentTarget.style.backgroundColor = 'var(--color-hover)' }}
-      onMouseLeave={e => { if (!isActive) e.currentTarget.style.backgroundColor = 'transparent' }}
-    >
-      {/* 标题 */}
-      <div className="flex items-center gap-x-1 overflow-hidden flex-1 min-w-0">
-        <div
-          className="truncate text-xs"
-          style={{ color: 'var(--color-text)', opacity: isActive ? 1 : 0.65 }}
-        >
-          {title}
-        </div>
-      </div>
-
-      {/* 右侧：时间 or 删除（纯 CSS group-hover 控制） */}
-      <div className="flex-shrink-0 ml-2">
-        <button
-          onClick={e => {
-            e.stopPropagation()
-            onDelete()
-          }}
-          className="hidden group-hover:flex items-center justify-center w-4 h-4 rounded opacity-50 hover:opacity-100 transition-opacity"
-          style={{ color: 'var(--color-text-secondary)' }}
-          title={t('agentConversation.deleteConversation')}
-        >
-          <Trash2 size={12} />
-        </button>
-        <span
-          className="group-hover:hidden text-[0.7rem] whitespace-nowrap"
-          style={{ color: 'var(--color-text-muted)', opacity: 0.6 }}
-        >
-          {formatRelativeTime(updatedAt)}
-        </span>
-      </div>
-    </button>
-  )
-}
-
-

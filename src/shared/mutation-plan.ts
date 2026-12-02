@@ -30,7 +30,7 @@ export type MutationRisk = (typeof MUTATION_RISKS)[number]
  * ASSET_ENTITY_TYPES 保持一致（该文件仅可 type-only 引用，运行时常量在此镜像）。
  */
 export const MUTATION_ASSET_TYPES = [
-  'character', 'item', 'location', 'skill', 'faction', 'secret', 'number',
+  'character', 'item', 'location', 'skill', 'faction', 'secret', 'event', 'number',
 ] as const
 export type MutationAssetType = (typeof MUTATION_ASSET_TYPES)[number]
 

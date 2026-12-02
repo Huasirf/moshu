@@ -23,12 +23,13 @@ describe('世界设定注入', () => {
     }
   })
 
-  it('长设定截断后保留关卡卡与副本规则，并省略重复的人物段', () => {
-    const out = truncateWorldSetting(LONG_WORLD)
-    expect(out).toContain('### 关卡1：零号基准矩阵')
-    expect(out).toContain('试炼副本生成规则')
-    expect(out).toContain('已省略')
-    expect(out).not.toContain('B'.repeat(100))
+  it('超出预算时保留首尾并明确标记未覆盖范围', () => {
+    const world = `这是开头${'中段'.repeat(13000)}这是末尾`
+    const out = truncateWorldSetting(world, 4000)
+    expect(out.startsWith('这是开头')).toBe(true)
+    expect(out.endsWith('这是末尾')).toBe(true)
+    expect(out).toContain('未纳入本次上下文')
+    expect(out.length).toBeLessThanOrEqual(4000)
   })
 
   it('Builder 会把世界设定真正渲染进最终 prompt', () => {
@@ -54,14 +55,15 @@ describe('规则区与章节命名规则注入', () => {
     expect(getPromptTemplate('consistency_check')?.content || '').toContain('{{system_rules}}')
   })
 
-  it('审稿模板包含规则合规与模板化描写维度，去味模板包含数字复读与体感堆叠', () => {
+  it('审稿模板要求引用本书规则及例外，文风问题只作提示', () => {
     const review = getPromptTemplate('consistency_check')?.content || ''
-    expect(review).toContain('设定规则合规')
-    expect(review).toContain('模板化与冗余表达')
+    expect(review).toContain('项目规则及其例外')
+    expect(review).toContain('只作编辑建议')
+    expect(review).toContain('{{chapter_outline}}')
 
     const deaify = getPromptTemplate('deaify_polish')?.content || ''
-    expect(deaify).toContain('数字复读')
-    expect(deaify).toContain('描写堆叠与套话')
+    expect(deaify).toContain('无来源的感官描写')
+    expect(deaify).toContain('允许保留有意义的反复')
   })
 
   it('4 个蓝图模板都包含章节命名规则', () => {

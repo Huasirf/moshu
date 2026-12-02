@@ -1,11 +1,10 @@
-<#
+﻿<#
   MoShu (墨枢) desktop launcher — starts every service the IDE needs.
 
   Flow:
     1. Add local Ollama (127.0.0.1:11434) for embeddings; reuse it if already running
-    2. Make sure better-sqlite3 is built for Electron's ABI (electron-rebuild when stale)
-    3. Start the renderer + Electron via `pnpm dev`
-    4. When the Electron window closes, Vite exits; stop the Ollama instance we started
+    2. Start the installed Windows directory build
+    3. When MoShu exits, stop the Ollama instance we started
 
   Usage (double-click the desktop shortcut):
     powershell -NoProfile -ExecutionPolicy Bypass -File "F:\MoShu\scripts\start-moshu.ps1"
@@ -13,15 +12,19 @@
   Optional:
     -OllamaRoot <dir>   Ollama install directory (default F:\ollama)
     -KeepOllama         keep Ollama running after MoShu exits
-    -SkipRebuild        skip the better-sqlite3 ABI check
+    -PackagedExecutable <path>   start a different directory build
+    -Dev              start the source checkout with pnpm dev
+    -SkipRebuild      skip the better-sqlite3 ABI check in dev mode
 #>
 
 param(
   [string]$ProjectRoot = 'F:\MoShu',
   [string]$OllamaRoot = 'F:\ollama',
+  [string]$PackagedExecutable,
+  [switch]$Dev,
   [switch]$KeepOllama,
   [switch]$SkipRebuild,
-  # Only verify services (Ollama + ABI) and exit without opening MoShu
+  # Verify the launch target and embeddings without opening MoShu
   [switch]$VerifyOnly
 )
 
@@ -30,7 +33,6 @@ $ollamaExe = Join-Path $OllamaRoot 'ollama.exe'
 $modelsDir = Join-Path $OllamaRoot 'models'
 $homeDir = Join-Path $OllamaRoot 'home'
 $apiBase = 'http://127.0.0.1:11434'
-$launcherDir = Join-Path $ProjectRoot '.launcher'
 
 function Write-Step($msg) { Write-Host "[MoShu] $msg" -ForegroundColor Cyan }
 function Write-Warn($msg) { Write-Host "[MoShu] $msg" -ForegroundColor Yellow }
@@ -41,25 +43,34 @@ function Fail($msg) {
 }
 
 if (-not (Test-Path $ProjectRoot)) { Fail "Project directory not found: $ProjectRoot" }
-New-Item -ItemType Directory -Force $launcherDir | Out-Null
 
 # ---------- 0. Toolchain ----------
-$pnpm = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
-if (-not $pnpm) {
-  $pnpm = Get-Command pnpm -ErrorAction SilentlyContinue
-}
-if (-not $pnpm) { Fail "pnpm not found in PATH. Install Node.js + pnpm first." }
+if ($Dev) {
+  $pnpm = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
+  if (-not $pnpm) {
+    $pnpm = Get-Command pnpm -ErrorAction SilentlyContinue
+  }
+  if (-not $pnpm) { Fail "pnpm not found in PATH. Install Node.js + pnpm first." }
 
-if (-not (Test-Path (Join-Path $ProjectRoot 'node_modules'))) {
-  Write-Step "node_modules missing, installing dependencies (first run)..."
-  Push-Location $ProjectRoot
-  try { & $pnpm.Source install } finally { Pop-Location }
+  if (-not (Test-Path (Join-Path $ProjectRoot 'node_modules'))) {
+    Write-Step "node_modules missing, installing dependencies (first run)..."
+    Push-Location $ProjectRoot
+    try { & $pnpm.Source install } finally { Pop-Location }
+  }
+} else {
+  if (-not $PackagedExecutable) {
+    $PackagedExecutable = Join-Path $ProjectRoot 'release\persona-learning-migration-final-20261127\win-unpacked\墨枢.exe'
+  }
+  if (-not (Test-Path -LiteralPath $PackagedExecutable -PathType Leaf)) {
+    Fail "MoShu executable not found: $PackagedExecutable"
+  }
+  $PackagedExecutable = (Resolve-Path -LiteralPath $PackagedExecutable).ProviderPath
 }
 
 # ---------- 1. better-sqlite3 ABI ----------
 # Dev mode loads better-sqlite3 inside Electron. A Node-ABI build fails there with
 # NODE_MODULE_VERSION, so rebuild for Electron when the module currently loads in Node.
-if (-not $SkipRebuild) {
+if ($Dev -and -not $SkipRebuild) {
   $nodeCheck = ''
   try {
     Push-Location $ProjectRoot
@@ -153,8 +164,9 @@ if (Test-Path $ollamaExe) {
   Write-Warn "Ollama not found at $ollamaExe; starting MoShu without local embeddings."
 }
 
-# ---------- 3. Start MoShu (Vite + Electron) ----------
+# ---------- 3. Start MoShu ----------
 if ($VerifyOnly) {
+  if (-not $Dev) { Write-Step "Verify: desktop target $PackagedExecutable" }
   if ($ollamaReady) {
     Write-Step "Verify: Ollama reachable."
     try {
@@ -178,29 +190,30 @@ if ($VerifyOnly) {
   exit $(if ($verifyOk) { 0 } else { 1 })
 }
 
-Write-Step "Starting MoShu (Vite dev server + Electron window) ..."
-$devProc = Start-Process -FilePath $env:ComSpec -ArgumentList '/c', 'pnpm dev' `
-  -WorkingDirectory $ProjectRoot -PassThru -NoNewWindow
-Write-Step "MoShu PID $($devProc.Id). Close the MoShu window to shut everything down."
-
-try { $devProc.WaitForExit() } catch { }
-
-# Safety net: vite-plugin-electron exits with Electron, but never leave a stray dev server
-if (-not $devProc.HasExited) {
-  & taskkill /PID $devProc.Id /T /F 2>$null | Out-Null
-}
-
-# ---------- 4. Cleanup ----------
-Start-Sleep -Seconds 1
-if ($ollamaProc -and -not $KeepOllama) {
-  if (-not $ollamaProc.HasExited) {
+try {
+  if ($Dev) {
+    Write-Step "Starting MoShu (Vite dev server + Electron window) ..."
+    $moshuProc = Start-Process -FilePath $env:ComSpec -ArgumentList '/c', 'pnpm dev' `
+      -WorkingDirectory $ProjectRoot -PassThru -NoNewWindow
+  } else {
+    Write-Step "Starting MoShu at $PackagedExecutable ..."
+    $moshuProc = Start-Process -FilePath $PackagedExecutable `
+      -WorkingDirectory (Split-Path -LiteralPath $PackagedExecutable) -PassThru
+  }
+  Write-Step "MoShu PID $($moshuProc.Id). Close the MoShu window to shut everything down."
+  $moshuProc.WaitForExit()
+} finally {
+  if ($Dev -and $moshuProc -and -not $moshuProc.HasExited) {
+    & taskkill /PID $moshuProc.Id /T /F 2>$null | Out-Null
+  }
+  if ($ollamaProc -and -not $KeepOllama -and -not $ollamaProc.HasExited) {
     Write-Step "MoShu closed, stopping the Ollama instance started by this launcher ..."
     Stop-Process -Id $ollamaProc.Id -Force -ErrorAction SilentlyContinue
+  } elseif ($ollamaProc -and $KeepOllama) {
+    Write-Step "MoShu closed; Ollama stays running (-KeepOllama)."
+  } else {
+    Write-Step "MoShu closed."
   }
-} elseif ($ollamaProc -and $KeepOllama) {
-  Write-Step "MoShu closed; Ollama stays running (-KeepOllama)."
-} else {
-  Write-Step "MoShu closed."
 }
 
 Start-Sleep -Seconds 2

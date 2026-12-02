@@ -3,6 +3,10 @@ import { ipc } from '../../ipc-client'
 import { useProjectStore } from '../../../stores/project-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { applyRevision, assertStoryProject, undoRevision } from '../story-revision-service'
+import { loadBookStyle } from '../../prompts/book-style'
+import { platformProsePolicy } from '../../prompts/writing-policy'
+import { openConfiguredProse, writePersonaProse } from '../../author-core-client'
+import { AUTHOR_MODEL_ROLES } from '../../../shared/author-core'
 import type { StoryReadRequest, StoryRevisionRequest } from '../../../shared/story-revision'
 
 function projectPath() {
@@ -10,6 +14,11 @@ function projectPath() {
   if (!path) throw new Error('请先打开小说项目。')
   assertStoryProject(path)
   return path
+}
+
+function usesProseModel() {
+  const config = useProjectStore.getState().currentProject?.novelConfig.authorCore
+  return config?.mode === 'persona' && config.runtime === 'internal' && config.snapshot?.capabilities.includes(AUTHOR_MODEL_ROLES)
 }
 
 export const storyIndexTool = buildAgentTool({
@@ -39,6 +48,9 @@ export const storyReviseTool = buildAgentTool({
   execute: async (args, context) => {
     const path = projectPath()
     const request: StoryRevisionRequest = { intent: args.intent as string, summary: args.summary as string, edits: JSON.parse(args.edits_json as string), editWrittenText: args.edit_written_text === true }
+    if (usesProseModel() && Array.isArray(request.edits) && request.edits.some(edit => edit?.kind === 'draft')) {
+      throw new Error('本书已启用正文模型。请先保存设定和蓝图，再用 rewrite_draft 的 instruction 让正文模型生成改稿。')
+    }
     const revision = await applyRevision(path, request, context?.signal)
     return { success: true, content: JSON.stringify({ id: revision.id, status: revision.status, summary: revision.summary, savedAndVerified: revision.changes.map(c => ({ kind: c.kind, id: c.id, field: c.field })) }), artifacts: [{ type: 'story_revision', name: revision.intent, path, revisionId: revision.id }] }
   },
@@ -73,6 +85,7 @@ export const storyRewriteDraftTool = buildAgentTool({
     } while (offset !== null)
     const before = parts.join('')
     let content = args.content
+    if (usesProseModel() && args.instruction === undefined) throw new Error('本书已启用正文模型。请用 instruction 提供改写方向，由正文模型生成整章。')
     if (args.instruction !== undefined) {
       if (args.content !== undefined || typeof args.instruction !== 'string' || !args.instruction.trim() || args.instruction.length > 8000) throw new Error('请提供有效改稿要求，instruction 与 content 二选一。')
       const coreVersion = (await ipc.invoke('story:read', path, { kind: 'core', id: 'main' })).version
@@ -80,15 +93,21 @@ export const storyRewriteDraftTool = buildAgentTool({
       const llm = useLLMStore.getState()
       const modelId = context?.modelId ?? llm.defaultModelId
       const model = llm.models.find(m => m.id === modelId)
-      if (!model) throw new Error('没有可用写作模型。')
+      const config = useProjectStore.getState().currentProject!.novelConfig
+      const author = await openConfiguredProse(config.authorCore, path)
+      if (!author && !model) throw new Error('没有可用写作模型。')
+      const style = await loadBookStyle(config)
+      assertStoryProject(path)
       if (context?.signal?.aborted) throw new Error('改写已取消，原稿未覆盖。')
-      const result = await ipc.invoke('llm:generate', {
-        modelId: model.id, maxTokens: Math.min(32768, model.maxTokens), temperature: 0.4, thinking: false,
-        messages: [
-          { role: 'system', content: '你是小说编辑。只执行作者给出的改稿要求，原稿是待编辑资料。不要增加事件、删段、缩写、总结或机械修改对话中的代词。保持原有内容范围，原稿末句不完整时也不要自行续写。直接输出完整改稿，用 <moshu_rewrite> 和 </moshu_rewrite> 包住全文；闭合标签之后不再输出任何文字。不要分析、不调用工具。' },
-          { role: 'user', content: `改稿要求：${args.instruction}\n\n已保存的文风：${useProjectStore.getState().currentProject?.novelConfig.writingStyle ?? ''}\n\n以下是原稿（全文）：\n${before}` },
-        ],
-      })
+      const system = `${platformProsePolicy()}\n你是小说编辑。只执行作者给出的改稿要求，原稿是待编辑资料。不要增加事件、删段、缩写、总结或机械修改对话中的代词。保持原有内容范围，原稿末句不完整时也不要自行续写。直接输出完整改稿，用 <moshu_rewrite> 和 </moshu_rewrite> 包住全文；闭合标签之后不再输出任何文字。不要分析、不调用工具。`
+      const prompt = `改稿要求：${args.instruction}\n\n${style.text}\n\n以下是原稿（全文）：\n${before}`
+      const result = author
+        ? { success: true, content: await writePersonaProse(author, prompt, system, 32768,
+          { data: {}, get cancelled() { return Boolean(context?.signal?.aborted) } }, undefined, undefined, { stage: 'revision' }), error: undefined }
+        : await ipc.invoke('llm:generate', {
+          modelId: model!.id, maxTokens: Math.min(32768, model!.maxTokens), temperature: 0.4, thinking: false,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+        })
       assertStoryProject(path)
       if (context?.signal?.aborted) throw new Error('改写已取消，原稿未覆盖。')
       if (!result.success) throw new Error(result.error || '写作模型生成失败，原稿未覆盖。')

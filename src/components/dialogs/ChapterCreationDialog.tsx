@@ -18,6 +18,9 @@ import { Input } from '../ui/Input'
 import { Textarea } from '../ui/Textarea'
 import { Label } from '../ui/Label'
 import { NativeSelect } from '../ui/NativeSelect'
+import ChapterWriterPicker from './ChapterWriterPicker'
+import { openBookAuthor } from '../../services/author-core-client'
+import type { AuthorReferenceEntry } from '../../shared/author-studio'
 
 interface Props {
   isOpen: boolean
@@ -33,6 +36,12 @@ const CREATION_LOG_REL = '.moshu/chapter_creation_log.json'
 export default function ChapterCreationDialog({ isOpen, onClose, prefill }: Props) {
   const { t } = useTranslation('dialogs')
   const currentProject = useProjectStore(s => s.currentProject)
+  const bookAuthor = currentProject?.novelConfig.authorCore
+  const defaultWriter = bookAuthor?.mode === 'persona' && bookAuthor.snapshot ? 'persona' : 'standard'
+  const [writer, setWriter] = useState<'standard' | 'persona'>('standard')
+  const [useExperience, setUseExperience] = useState(true)
+  const [references, setReferences] = useState<AuthorReferenceEntry[]>([])
+  const [referenceId, setReferenceId] = useState('')
   const defaultModelId = useLLMStore(s => s.defaultModelId)
   // ✅ action 用 getState() 获取，不订阅 workflow store 高频更新
   const startWorkflow = useWorkflowStore.getState().startWorkflow
@@ -51,6 +60,18 @@ export default function ChapterCreationDialog({ isOpen, onClose, prefill }: Prop
   const [guardError, setGuardError] = useState<string | null>(null)
   const isChapterRunning = useWorkflowStore(s => s.isTypeRunning('chapter_creation'))
 
+  useEffect(() => {
+    if (isOpen) { setWriter(defaultWriter); setUseExperience(true) }
+  }, [isOpen, currentProject?.path, defaultWriter])
+  useEffect(() => {
+    setReferenceId('')
+    if (!isOpen || writer !== 'persona' || bookAuthor?.runtime !== 'internal') return
+    let live = true
+    void ipc.invoke('author-core:reference-list', {}).then(items => {
+      if (live) setReferences(items)
+    }, () => { if (live) setReferences([]) })
+    return () => { live = false }
+  }, [isOpen, currentProject?.path, writer, bookAuthor?.runtime])
 
   // 如果是在这弹窗里发起的任务，一旦跑完，isChapterRunning 会变成 false，此时自动关闭弹窗
   useEffect(() => {
@@ -153,7 +174,8 @@ export default function ChapterCreationDialog({ isOpen, onClose, prefill }: Prop
   }
 
   const handleStart = async () => {
-    if (!defaultModelId) {
+    if (!defaultModelId && writer === 'standard') {
+      setGuardError(t('chapterCreation.needModel'))
       addLog('error', t('chapterCreation.needModel'))
       return
     }
@@ -172,6 +194,21 @@ export default function ChapterCreationDialog({ isOpen, onClose, prefill }: Prop
       setGuardError(guard.message || t('chapterCreation.prereqNotMet'))
       return
     }
+    const authorOverride = writer === 'persona' ? bookAuthor : null
+    if (writer === 'persona') {
+      if (!authorOverride?.snapshot) {
+        setGuardError(t('chapterCreation.bindWriter'))
+        return
+      }
+      try { await openBookAuthor(authorOverride, currentProject.path) }
+      catch (error) {
+        setGuardError(error instanceof Error ? error.message : String(error))
+        return
+      }
+    }
+    const isSameBook = () => useProjectStore.getState().currentProject?.path === currentProject.path &&
+      !useProjectStore.getState().loading
+    if (!isSameBook()) return
     setGuardError(null)
 
     // 持久化本次参数
@@ -180,21 +217,28 @@ export default function ChapterCreationDialog({ isOpen, onClose, prefill }: Prop
     // 从章节蓝图补齐场景拆解：场景锁（大/小场景）、环境配额与两段式生成都依赖 scenes
     let scenes: ChapterScene[] = []
     let blueprintWordsTarget: number | undefined
+    let suspenseHook: string | undefined
     try {
       const bp = await ipc.invoke('db:blueprint-get', targetChapter)
       if (bp) {
         scenes = toChapterScenes(bp.scenes as unknown as Parameters<typeof toChapterScenes>[0])
         blueprintWordsTarget = Number(bp.wordsTarget) || undefined
+        suspenseHook = bp.suspenseHook || undefined
       }
     } catch { /* 蓝图读取失败不阻断写稿 */ }
+    if (!isSameBook() || useWorkflowStore.getState().isTypeRunning('chapter_creation')) return
 
     const workflow = createChapterWorkflow({
+      authorOverride,
+      authorUseExperience: useExperience,
+      authorReferenceIds: writer === 'persona' && bookAuthor?.runtime === 'internal' && referenceId ? [referenceId] : undefined,
       chapterNumber: Number(chapterNumber) || 1,
       title: title || t('chapterCreation.defaultTitle', { chapterNumber: chapterNumber || 1 }),
       role,
       purpose,
       characters: characters.split(/[、,，]/).map(s => s.trim()).filter(Boolean),
       keyEvents,
+      suspenseHook,
       userGuidance,
       knowledgeQueryHint: knowledgeHint.trim() || undefined,
       wordsTarget: Number(wordsTarget) || blueprintWordsTarget || undefined,
@@ -335,6 +379,20 @@ export default function ChapterCreationDialog({ isOpen, onClose, prefill }: Prop
               </div>
             </div>
 
+            <div className="px-5 pb-3">
+              <ChapterWriterPicker bookAuthor={bookAuthor} mode={writer} useExperience={useExperience} onExperienceChange={setUseExperience} onChange={value => {
+                setWriter(value)
+                setGuardError(null)
+              }} />
+              {writer === 'persona' && bookAuthor?.runtime === 'internal' && references.length > 0 &&
+                <label className="mt-2 grid gap-1 text-xs">
+                  {t('chapterCreation.writingReference')}
+                  <NativeSelect value={referenceId} onChange={event => setReferenceId(event.target.value)} className="text-xs">
+                    <option value="">{t('chapterCreation.noWritingReference')}</option>
+                    {references.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                  </NativeSelect>
+                </label>}
+            </div>
             <DialogFooter className="sm:justify-between items-center">
               <span className="text-xs mt-2 sm:mt-0" style={{ color: 'var(--color-text-muted)' }}>
                 {t('chapterCreation.workflowInfo')}

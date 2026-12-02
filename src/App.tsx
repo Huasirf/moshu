@@ -1,6 +1,4 @@
-﻿import { useEffect, useRef } from 'react'
-import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from 'react-resizable-panels'
-import { useTranslation } from 'react-i18next'
+import { useEffect } from 'react'
 import i18n from './i18n'
 import { useThemeStore } from './stores/theme-store'
 import { useLayoutStore } from './stores/layout-store'
@@ -9,15 +7,7 @@ import { useProjectStore } from './stores/project-store'
 import { useMCPStore } from './stores/mcp-store'
 import { useWorkflowStore } from './stores/workflow-store'
 import { ipc } from './services/ipc-client'
-import TitleBar from './components/layout/TitleBar'
-import StatusBar from './components/layout/StatusBar'
-import LeftToolWindowBar from './components/layout/LeftToolWindowBar'
-import RightToolWindowBar from './components/layout/RightToolWindowBar'
-import Sidebar from './components/panels/Sidebar'
-import EditorArea from './components/panels/EditorArea'
-import AIPanel from './components/panels/AIPanel'
-import AIOutputPanel from './components/panels/AIOutputPanel'
-import BottomPanel from './components/panels/BottomPanel'
+import WritingWorkbench from './components/layout/WritingWorkbench'
 import NewProjectDialog from './components/dialogs/NewProjectDialog'
 import ImportNovelDialog from './components/dialogs/ImportNovelDialog'
 import ChapterCreationDialog from './components/dialogs/ChapterCreationDialog'
@@ -25,7 +15,6 @@ import BatchGenerateDialog from './components/dialogs/BatchGenerateDialog'
 import AssetProposalDialog from './components/dialogs/AssetProposalDialog'
 import ExportDialog from './components/dialogs/ExportDialog'
 import SettingsModal from './components/settings/SettingsModal'
-import { ErrorBoundary } from './components/ErrorBoundary'
 import { actionToast } from './components/ui/ActionToast'
 import { globalEventBus } from './shared/event-bus'
 import FeatureTour from './components/onboarding/FeatureTour'
@@ -33,17 +22,13 @@ import { startEditorAutoSave } from './services/editor-autosave'
 
 /**
  * 墨枢主应用组件
- * 使用 react-resizable-panels 实现可拖拽调整大小的四区布局
+ * 工作区、书架和检查器共享命令与应用级对话框。
  */
 export default function App() {
-  const { t } = useTranslation('common')
   const initTheme = useThemeStore((s) => s.initTheme)
-  const sidebarOpen = useLayoutStore(s => s.sidebarOpen)
-  const aiPanelOpen = useLayoutStore(s => s.aiPanelOpen)
-  const rightView = useLayoutStore(s => s.rightView)
   const settingsOpen = useLayoutStore(s => s.settingsOpen)
+  const settingsStartSection = useLayoutStore(s => s.settingsStartSection)
   const closeSettings = useLayoutStore(s => s.closeSettings)
-  const bottomPanelOpen = useLayoutStore(s => s.bottomPanelOpen)
   const newProjectOpen = useLayoutStore(s => s.newProjectOpen)
   const closeNewProject = useLayoutStore(s => s.closeNewProject)
   const exportOpen = useLayoutStore(s => s.exportOpen)
@@ -129,92 +114,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
-  // 工作流任务从 0 变为有时自动打开底部任务面板；只在跳变沿触发，用户手动关闭后不打断
-  const activeTaskCount = useWorkflowStore(s => s.activeRuns.length)
-  const prevTaskCountRef = useRef(0)
-  useEffect(() => {
-    if (prevTaskCountRef.current === 0 && activeTaskCount > 0) {
-      useLayoutStore.getState().openBottomTab('tasks')
-    }
-    prevTaskCountRef.current = activeTaskCount
-  }, [activeTaskCount])
-
   return (
     <div className="flex flex-col w-full h-full overflow-hidden">
-      {/* 标题栏 */}
-      <TitleBar />
-
-      {/*
-        主体：flex 行 = LeftBar | 纵向PanelGroup | RightBar
-        ┌───┬──────────────────────────────┬───┐
-        │   │  Sidebar | Editor | AIPanel  │   │
-        │ L │──────────────────────────────│ R │
-        │   │     BottomPanel (全宽)        │   │
-        └───┴──────────────────────────────┴───┘
-      */}
-      <div className="flex flex-1 overflow-hidden">
-
-        {/* 左侧工具窗口栏（全高，包括底部面板区域） */}
-        <LeftToolWindowBar />
-
-        {/* 纵向 PanelGroup：上层主区域 + 下层底部面板 */}
-        <PanelGroup orientation="vertical" className="flex-1">
-
-          {/* 上层：侧边栏 | 编辑区 | AI 面板（水平分割） */}
-          <Panel id="top" defaultSize={75} minSize={30}>
-            <PanelGroup orientation="horizontal" className="flex-1 h-full">
-
-              {/* 左侧边栏 */}
-              {sidebarOpen && (
-                <>
-                  <Panel id="sidebar" defaultSize={20} minSize={10}>
-                    <ErrorBoundary fallbackLabel={t('sidebarRenderError')}>
-                      <Sidebar />
-                    </ErrorBoundary>
-                  </Panel>
-                  <PanelResizeHandle />
-                </>
-              )}
-
-              {/* 编辑区 */}
-              <Panel id="editor" defaultSize={60} minSize={10}>
-                <ErrorBoundary fallbackLabel={t('editorRenderError')}>
-                  <EditorArea onNewProject={() => useLayoutStore.getState().openNewProject()} />
-                </ErrorBoundary>
-              </Panel>
-
-              {/* 右侧面板（Agent 对话 / AI 输出） */}
-              {aiPanelOpen && (
-                <>
-                  <PanelResizeHandle />
-                  <Panel id="ai-panel" defaultSize={20} minSize={10}>
-                    <ErrorBoundary fallbackLabel={t('aiPanelRenderError')}>
-                      {rightView === 'ai-output' ? <AIOutputPanel /> : <AIPanel />}
-                    </ErrorBoundary>
-                  </Panel>
-                </>
-              )}
-            </PanelGroup>
-          </Panel>
-
-          {/* 下层：底部面板 — 按需挂载；任务从 0 变为有时自动打开 */}
-          {bottomPanelOpen && (
-            <>
-              <PanelResizeHandle />
-              <Panel id="bottom" defaultSize={25} minSize={8}>
-                <BottomPanel />
-              </Panel>
-            </>
-          )}
-        </PanelGroup>
-
-        {/* 右侧工具窗口栏（全高，包括底部面板区域） */}
-        <RightToolWindowBar />
-      </div>
-
-
-      {/* 状态栏（全宽） */}
-      <StatusBar />
+      <WritingWorkbench />
 
       {/* 全局对话框 — 由 layout-store 控制开关，不再依赖 window.dispatchEvent */}
       <NewProjectDialog
@@ -241,6 +143,7 @@ export default function App() {
       />
       {/* 全屏设置弹窗 */}
       <SettingsModal
+        key={settingsStartSection ?? 'settings'}
         open={settingsOpen}
         onClose={closeSettings}
       />

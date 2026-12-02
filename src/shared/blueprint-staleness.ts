@@ -43,6 +43,8 @@ export interface BlueprintContentSnapshot {
   keyEvents?: string
   characters?: string[]
   suspenseHook?: string
+  scenes?: import('../../electron/repositories/blueprint-repository').BlueprintScene[]
+  assetRefs?: import('../../electron/repositories/asset-repository').AssetRef[]
 }
 
 /** 蓝图结构字段是否发生改动 */
@@ -56,5 +58,7 @@ export function hasBlueprintContentChange(
   if (before.purpose !== after.purpose) return true
   if (before.keyEvents !== after.keyEvents) return true
   if (before.suspenseHook !== after.suspenseHook) return true
+  if (JSON.stringify(before.scenes ?? []) !== JSON.stringify(after.scenes ?? [])) return true
+  if (JSON.stringify(before.assetRefs ?? []) !== JSON.stringify(after.assetRefs ?? [])) return true
   return JSON.stringify(before.characters ?? []) !== JSON.stringify(after.characters ?? [])
 }

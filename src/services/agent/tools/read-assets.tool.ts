@@ -1,5 +1,5 @@
 /**
- * read_assets — 读取资产总表（道具/地点/技能/势力/秘密/数值）
+ * read_assets — 读取资产总表（道具/地点/技能/势力/秘密/事件/数值）
  */
 import i18n from '../../../i18n'
 import { buildAgentTool } from '../tool-registry'

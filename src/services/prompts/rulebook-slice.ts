@@ -34,28 +34,36 @@ const DEFAULT_BUDGET = {
 interface KeywordSource {
   title?: string
   keyEvents?: string
+  userGuidance?: string
   characters?: string[]
   scenes?: Array<Record<string, unknown>>
   knowledgeQueryHint?: string
+  referencedRuleCodes?: string[]
 }
 
-function collectKeywords(source: KeywordSource): string[] {
+function collectChapterText(source: KeywordSource): string {
   const chunks: string[] = [
     source.title || '',
     source.keyEvents || '',
+    source.userGuidance || '',
     ...(source.characters || []),
     source.knowledgeQueryHint || '',
   ]
   for (const scene of source.scenes || []) {
-    for (const key of ['location', 'props', 'description', 'goal', 'conflict', 'name']) {
+    for (const key of ['title', 'location', 'props', 'description', 'goal', 'conflict', 'name', 'beats']) {
       const value = scene[key]
       if (typeof value === 'string') chunks.push(value)
-      else if (Array.isArray(value)) chunks.push(value.filter((v): v is string => typeof v === 'string').join(' '))
+      else if (Array.isArray(value)) chunks.push(key === 'beats'
+        ? value.map(beat => JSON.stringify(beat)).join(' ')
+        : value.filter((v): v is string => typeof v === 'string').join(' '))
     }
   }
+  return chunks.join(' ')
+}
+
+function collectKeywords(text: string): string[] {
   return [...new Set(
-    chunks.join(' ')
-      .split(/[\s，。、；;：:！!？?（）()【】\[\]「」《》,.\-/]+/)
+    text.split(/[\s，。、；;：:！!？?（）()【】[\]「」《》,.\-/]+/)
       .map((s) => s.trim())
       .filter((s) => s.length >= 2 && s.length <= 12),
   )]
@@ -72,7 +80,8 @@ function countHits(item: RuleItem, keywords: string[]): number {
 
 function trimTo(text: string, max: number): string {
   if (text.length <= max) return text
-  return `${text.slice(0, max)}\n…（本层超出预算，已截断）`
+  const notice = '\n…（本层超出预算，已截断）'
+  return max > notice.length ? text.slice(0, max - notice.length) + notice : text.slice(0, max)
 }
 
 export function buildRulebookInjection(
@@ -93,13 +102,22 @@ export function buildRulebookInjection(
 
   // L1：硬规则摘要（编号 + 标题 + 极短正文首句）
   const hardLines = hard.map((i) => `[${i.code}] ${i.title}`)
-  let hardText = trimTo(hardLines.join('\n'), budget.hard)
-  const truncatedHard = hardText.length < hardLines.join('\n').length
+  const hardText = trimTo(hardLines.join('\n'), budget.hard)
+  const truncatedHard = hardLines.join('\n').length > budget.hard
 
   // L2：相关规则全文（先按命中数排序，命中为 0 且空间不足时不展开）
-  const keywords = collectKeywords(source)
+  const chapterText = collectChapterText(source)
+  const keywords = collectKeywords(chapterText)
+  const codes = new Set([...(source.referencedRuleCodes ?? []), ...(chapterText.match(/\b[a-z]+(?:-\d+)+\b/gi) ?? [])]
+    .map(code => code.toUpperCase()))
   const scored = active
-    .map((item) => ({ item, score: countHits(item, keywords) + (item.severity === 'hard' ? 2 : 0) }))
+    .map((item) => ({
+      item,
+      score: countHits(item, keywords)
+        + (codes.has(item.code.toUpperCase()) ? 100 : 0)
+        + (item.title.length >= 2 && chapterText.includes(item.title) ? 25 : 0)
+        + (item.severity === 'hard' ? 2 : 0),
+    }))
     .sort((a, b) => b.score - a.score || a.item.sort - b.item.sort)
 
   const relevantLines: string[] = []
@@ -108,10 +126,11 @@ export function buildRulebookInjection(
   for (const { item, score } of scored) {
     if (score <= 0) break
     const block = `[${item.code}] ${item.title}\n${item.body}`
-    if (relevantChars + block.length > budget.relevant) break
+    const cost = block.length + (relevantLines.length ? 2 : 0)
+    if (relevantChars + cost > budget.relevant) continue
     relevantLines.push(block)
     included.add(item.code)
-    relevantChars += block.length
+    relevantChars += cost
   }
   const relevantText = relevantLines.join('\n\n')
 
@@ -123,7 +142,7 @@ export function buildRulebookInjection(
   if (hardText) sections.push(`【规则总纲 · 硬规则（不可违背）】\n${hardText}`)
   if (relevantText) sections.push(`【本章相关规则（全文）】\n${relevantText}`)
   if (omittedText) {
-    sections.push(`【未展开规则（仅编号与标题；如涉及判定，先按编号回查规则区）】\n${omittedText}`)
+    sections.push(`【未展开规则（仅编号与标题；涉及这些条目时，注明资料不足，不能据标题判定）】\n${omittedText}`)
   }
 
   const text = sections.join('\n\n')
@@ -132,7 +151,7 @@ export function buildRulebookInjection(
     stats: {
       total: active.length,
       hard: hard.length,
-      injected: included.size + hard.length,
+      injected: included.size,
       omitted: omitted.length,
       chars: text.length,
       truncatedHard,

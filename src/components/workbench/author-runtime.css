@@ -1,0 +1,129 @@
+.author-runtime {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.author-runtime-nav {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  overflow-x: auto;
+  padding: 6px 8px;
+  border-block-end: 1px solid var(--color-border);
+}
+
+.author-runtime-nav button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.author-runtime-nav button:hover,
+.author-runtime-nav button[aria-pressed=true] {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.author-runtime-nav button[aria-pressed=true] { border-color: var(--color-border); }
+
+.author-runtime-content {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+
+.author-runtime :is(button, select, input):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.author-runtime-actions,
+.author-runtime-heading,
+.author-runtime-entry header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.author-runtime-heading,
+.author-runtime-entry header { justify-content: space-between; }
+
+.author-runtime-activity-filters { align-items: end; }
+.author-runtime-activity-filters > label { flex: 0 1 170px; min-width: 125px; }
+.author-runtime-activity-research-filter { max-width: 250px; }
+
+.author-runtime :is(h3, legend) { color: var(--color-text); font-size: 12px; font-weight: 650; }
+.author-runtime-heading h3 { margin: 0; }
+.author-runtime-muted { color: var(--color-text-secondary); }
+.author-runtime-error { color: var(--color-error); }
+
+.author-runtime-fields,
+.author-runtime-card,
+.author-runtime-entry,
+.author-runtime-list {
+  display: grid;
+  gap: 7px;
+}
+
+.author-runtime-card,
+.author-runtime-entry {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  padding: 7px 8px;
+  background: var(--wb-raised, var(--color-panel));
+}
+
+.author-runtime-fields { margin: 0; padding: 0; border: 0; }
+.author-runtime-fields legend { padding: 0; margin-block-end: 5px; }
+.author-runtime-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 114px), 1fr)); gap: 7px 8px; }
+.author-runtime-sources { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.author-runtime-sources label { display: inline-flex; align-items: center; gap: 5px; }
+.author-runtime label.author-runtime-field { display: grid; gap: 4px; }
+.author-runtime-field > span { color: var(--color-text-secondary); }
+.author-runtime-field input { font-variant-numeric: tabular-nums; }
+.author-runtime-number {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  background: var(--color-panel);
+}
+.author-runtime-fields :is(input, select) { min-height: 27px; }
+.author-runtime input[type=checkbox] { accent-color: var(--color-accent); }
+
+.author-runtime-description {
+  display: grid;
+  grid-template-columns: minmax(62px, auto) minmax(0, 1fr);
+  gap: 4px 7px;
+  margin: 0;
+}
+.author-runtime-description dt { color: var(--color-text-secondary); }
+.author-runtime-description dd { min-width: 0; margin: 0; }
+.author-runtime-description :is(dt, dd) { line-height: 1.5; }
+.author-runtime-card h3 { flex: 1 1 110px; }
+.author-runtime-status { font-weight: 550; }
+.author-runtime-status:is([data-status=available], [data-status=ok]) { color: var(--color-success, var(--color-accent)); }
+.author-runtime-status[data-status=failed] { color: var(--color-error); }
+.author-runtime-status:is([data-status=degraded], [data-status=partial], [data-status=blocked], [data-status=not_configured]) { color: var(--color-warning); }
+.author-runtime-entry strong { font-weight: 600; }
+.author-runtime-meta { display: flex; flex-wrap: wrap; gap: 3px 8px; color: var(--color-text-secondary); font-size: 11px; }

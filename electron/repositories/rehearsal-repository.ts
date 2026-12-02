@@ -1,5 +1,5 @@
 ﻿import path from 'node:path'
-import { getProjectDb } from '../database'
+import { getCurrentProjectPath, getProjectDb } from '../database'
 import { ProjectCoreRepository } from './project-core-repository'
 import type { RehearsalContext, RehearsalExcerpt } from '../../src/shared/story-rehearsal'
 
@@ -10,8 +10,11 @@ export function requireProjectDatabase(projectPath: string) {
   if (typeof projectPath !== 'string' || !path.isAbsolute(projectPath)) {
     throw new Error('PROJECT_CHANGED')
   }
-  const expected = path.resolve(projectPath, '.moshu', 'moshu.db')
-  const actual = path.resolve(db.name)
+  const activePath = getCurrentProjectPath()
+  if (!activePath) throw new Error('PROJECT_CLOSED')
+  // The active project may be using its legacy .vela database after a failed copy.
+  const expected = path.resolve(projectPath)
+  const actual = path.resolve(activePath)
   const normalize = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value
   if (normalize(expected) !== normalize(actual)) throw new Error('PROJECT_CHANGED')
   return db

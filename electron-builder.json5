@@ -19,6 +19,13 @@
   "files": [
     "dist",
     "dist-electron",
+    "author-core/server.mjs",
+    "author-core/profile.example.json",
+    "author-core/README.md",
+    "author-core/read.mjs",
+    "author-core/reading.mjs",
+    "author-core/blind.mjs",
+    "author-core/READING.md",
     "build",
     // pnpm 不会把 lancedb 的可选平台包提升到 node_modules/@lancedb，
     // 这里显式映射，否则打包后缺少 .node，应用启动即崩

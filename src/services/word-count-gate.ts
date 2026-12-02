@@ -1,13 +1,8 @@
 /**
  * 字数分档门禁（纯函数，可单测）
  *
- * 基准目标 2,300 字（2000 → 2000 / 2600 / 3400 / 3900 / 4000）：
- * 正文不得低于绝对下限 2,000 字；2,000–2,600 为正常区间；
- * 2,601–3,400 记「偏长」放行；3,401–3,900 需本章有 climax 标记或场景预算支持；
- * 3,901–4,000 需重写（人工确认可放行）；任何章节 >4,000 字直接判失败。
- *
- * 分档阈值默认按目标字数等比派生，同时叠加绝对下限 2,000 与绝对硬上限 4,000，
- * 因此调整「每章字数」时不会出现档位与目标脱节，也不会突破上下限。
+ * 以本次章节目标推导篇幅区间，可由书内配置覆盖。
+ * 例如目标 2,000 字时，1,700–2,400 字为正常区间。长章按自己的目标计算。
  */
 
 import { isArcEnd } from './narrative-consistency/arc-summary'
@@ -76,18 +71,12 @@ export interface WordGateResult {
 }
 
 const RATIO = {
-  shortFloor: 0.87,
-  normalMax: 1.13,
-  warnMax: 1.48,
-  softMax: 1.7,
-  hardMax: 1.74,
+  shortFloor: 0.85,
+  normalMax: 1.2,
+  warnMax: 1.5,
+  softMax: 1.8,
+  hardMax: 2,
 } as const
-
-/** 绝对下限：无论目标字数多少，正文都不得低于 2,000 字 */
-export const ABSOLUTE_SHORT_FLOOR = 2000
-
-/** 绝对硬上限：任何章节超过 4,000 字直接判失败（重要章节上浮也不例外） */
-export const ABSOLUTE_HARD_MAX = 4000
 
 /** 按目标字数派生分档阈值；target 非正数时返回全 0（调用方据此跳过门禁） */
 export function resolveWordTiers(target: number, override: Partial<Omit<WordTiers, 'target'>> = {}): WordTiers {
@@ -95,11 +84,9 @@ export function resolveWordTiers(target: number, override: Partial<Omit<WordTier
   if (t <= 0) {
     return { target: 0, shortFloor: 0, normalMax: 0, warnMax: 0, softMax: 0, hardMax: 0 }
   }
-  // 目标本身不低于绝对下限时才叠加，避免短章任务被 2,000 字的绝对下限卡死
-  const derivedFloor = Math.round(t * RATIO.shortFloor)
   return {
     target: t,
-    shortFloor: override.shortFloor ?? (t >= ABSOLUTE_SHORT_FLOOR ? Math.max(derivedFloor, ABSOLUTE_SHORT_FLOOR) : derivedFloor),
+    shortFloor: override.shortFloor ?? Math.round(t * RATIO.shortFloor),
     normalMax: override.normalMax ?? Math.round(t * RATIO.normalMax),
     warnMax: override.warnMax ?? Math.round(t * RATIO.warnMax),
     softMax: override.softMax ?? Math.round(t * RATIO.softMax),
@@ -111,14 +98,6 @@ export function resolveWordTiers(target: number, override: Partial<Omit<WordTier
 export function judgeWordCount(input: WordGateInput): WordGateResult {
   const { tiers, wordCount } = input
   const base = { wordCount, tiers }
-  if (wordCount > ABSOLUTE_HARD_MAX) {
-    return {
-      ...base,
-      tier: 'REJECT',
-      action: 'fail',
-      reason: `${wordCount} 字 > 绝对硬上限 ${ABSOLUTE_HARD_MAX} 字`,
-    }
-  }
   if (!tiers.target || tiers.target <= 0) {
     return { ...base, tier: 'PASS', action: 'pass', reason: '未设置目标字数，跳过字数门禁' }
   }

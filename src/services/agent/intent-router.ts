@@ -197,7 +197,7 @@ export function parseMentions(input: string): ParsedMention[] {
  * 将提及转换为 Tool 调用上下文
  * 返回需要预先调用的 Tool 名称和参数列表
  */
-export function mentionsToToolCalls(mentions: ParsedMention[]): Array<{
+export function mentionsToToolCalls(mentions: ParsedMention[], chapter?: number, input = '', draftId?: number): Array<{
   toolName: string
   args: Record<string, unknown>
 }> {
@@ -208,11 +208,12 @@ export function mentionsToToolCalls(mentions: ParsedMention[]): Array<{
       case 'character':
         return { toolName: 'read_characters', args: {} }
       case 'blueprint':
-        return { toolName: 'read_blueprint', args: {} }
+        return { toolName: 'read_blueprint', args: chapter ? { chapter_number: chapter } : {} }
       case 'knowledge':
-        return { toolName: 'search_knowledge', args: { query: '' } }
+        return { toolName: 'search_knowledge', args: { query: input.replace(/@\S+/g, '').trim() } }
       case 'chapter':
-        return { toolName: 'list_chapters', args: {} }
+        if (draftId) return { toolName: 'read_story', args: { kind: 'draft', id: String(draftId), field: 'content' } }
+        return chapter ? { toolName: 'read_drafts', args: { chapter_number: chapter } } : { toolName: 'list_chapters', args: {} }
       case 'file':
         return { toolName: 'read_file', args: { file_path: '' } }
       default:

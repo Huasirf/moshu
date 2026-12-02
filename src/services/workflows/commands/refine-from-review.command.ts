@@ -1,7 +1,9 @@
 ﻿import { BaseWorkflowCommand, CommandExecuteParams } from './base-command'
 import { useProjectStore } from '../../../stores/project-store'
+import { authorWriter, openConfiguredProse, writePersonaProse, type ActiveAuthor } from '../../author-core-client'
 import { getPromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
+import { loadBookStyle } from '../../prompts/book-style'
 import { ipc } from '../../ipc-client'
 import i18n from '../../../i18n'
 
@@ -15,6 +17,7 @@ import {
 
 
 export interface RefineFromReviewParams {
+  author?: ActiveAuthor | null
   draftPath: string
   draftContent: string
   reviewReport: string
@@ -28,6 +31,7 @@ export interface RefineFromReviewParams {
 }
 
 export class RefineFromReviewCommand extends BaseWorkflowCommand<string> {
+  lastWriter?: ReturnType<typeof authorWriter>
   /** 最近一次执行生成的修订稿 id（供自动闭环读取以合并版本） */
   lastRevisionId?: number
   /** 最近一次执行生成的清洗后修订正文（供自动闭环读取） */
@@ -46,16 +50,16 @@ export class RefineFromReviewCommand extends BaseWorkflowCommand<string> {
     const template = getPromptTemplate('refine_from_review')
     if (!template) throw new Error(t('refineFromReview.templateNotFound'))
 
-    const userPromptBlock = this.params.userRefinePrompt?.trim()
-      ? `★【用户额外修稿指导（绝对优先级）】★：\n${this.params.userRefinePrompt}`
-      : ''
+    const writingStyle = await loadBookStyle(project.novelConfig)
 
     const promptBuilder = new ChapterPromptBuilder(template)
       .withReviewReport(this.params.reviewReport)
       .withDraftContent(this.params.draftContent)
       .withGlobalGuidance(project.novelConfig.globalGuidance || '')
       .withRulebook(project.novelConfig.rulebook || '')
-      .withUserRefinePrompt(userPromptBlock)
+      .withWritingStyle(writingStyle.text)
+      .withUserRefinePrompt(this.params.userRefinePrompt?.trim() || '')
+      .withCanonContext('')
 
     // ==========================================
     // [Canon] 注入叙事一致性上下文（审稿修复时绝不破坏既有事实）
@@ -92,7 +96,13 @@ export class RefineFromReviewCommand extends BaseWorkflowCommand<string> {
     }
 
     // 传入 context：用户取消时能中断正在进行的流
-    const refined = await this.callLLMWithBuilder(promptBuilder, callbacks, undefined, context, this.params.modelId)
+    const author = this.params.author === undefined ? await openConfiguredProse(project.novelConfig.authorCore, project.path) : this.params.author
+    this.lastWriter = author ? authorWriter(author) : undefined
+    const refined = author
+      ? await writePersonaProse(author, promptBuilder.build(), promptBuilder.getSystemRole(), undefined, context, undefined, undefined,
+        { chapterNumber: this.params.chapterNumber, stage: 'revision' })
+      : await this.callLLMWithBuilder(promptBuilder, callbacks, undefined, context, this.params.modelId)
+    if (author) callbacks.appendText(refined)
     const cleanRefined = this.stripThinkingTags(refined)
 
     // ==========================================

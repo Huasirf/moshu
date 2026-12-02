@@ -2,6 +2,7 @@
 import { useProjectStore } from '../../../stores/project-store'
 import { getPromptTemplate } from '../../prompt-templates'
 import { ReviewPromptBuilder } from '../../prompts/prompt-builder'
+import { loadPlatformPolicy } from '../../prompts/writing-policy'
 import { buildRulebookInjection, fallbackRulebookText } from '../../prompts/rulebook-slice'
 import { buildWorldSettingSlice } from '../../prompts/world-setting-slice'
 import { ipc } from '../../ipc-client'
@@ -14,16 +15,17 @@ import {
 import type { RuleItem } from '../../../shared/rule-timeline'
 import {
   RULE_REVIEW_STAGE,
-  LLM_REVIEW_STAGE,
-  RULE_COMPLIANCE_STAGE,
   mergeWithRuleFindings,
   reviewResultToFindings,
 } from '../../review/finding-mapper'
 import { normalizeReviewResult } from '../review-result'
-import { advanceChapterStage } from '../pipeline-stage'
+import { WorkflowCancelledError } from '../workflow-errors'
+import { useEditorStore } from '../../../stores/editor-store'
+import { parseDraftIdFromPath } from '../../editor-persistence'
 import {
   calibrateChapterTime, decodeAbsolute, extractTimeCandidatesFromText,
 } from '../../timeline/time-calibrator'
+import type { CharacterData, CharacterStateData } from '../../../../electron/repositories/character-repository'
 import type { ReviewFindingInput } from '../../../../electron/repositories/review-finding-repository'
 import { globalEventBus } from '../../../shared/event-bus'
 import i18n from '../../../i18n'
@@ -33,6 +35,8 @@ const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'co
 
 export interface ReviewChapterParams {
   draftPath: string
+  expectedProjectPath?: string
+  retryInvalidResult?: boolean
   draftContent: string
   chapterNumber: number
   /** 审稿维度侧重点（可选） */
@@ -44,11 +48,32 @@ export interface ReviewChapterParams {
 }
 
 export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
+  receipt?: { reportId: number; reviewIndex: number; findings: number; summary: string; issues: Array<Pick<ReviewFindingInput, 'severity' | 'message' | 'evidence'>> }
   constructor(private params: ReviewChapterParams) {
     super()
   }
 
-  async execute({ callbacks, context }: CommandExecuteParams): Promise<string> {
+  async execute(params: CommandExecuteParams): Promise<string> {
+    const state = useProjectStore.getState()
+    const projectPath = state.currentProject?.path
+    if (!projectPath || state.loading || (this.params.expectedProjectPath && this.params.expectedProjectPath !== projectPath)) {
+      throw new Error('项目已切换或尚未就绪')
+    }
+    let switched = false
+    const stop = useProjectStore.subscribe(s => {
+      if (s.loading || s.currentProject?.path !== projectPath) switched = true
+    })
+    try {
+      return await this.review({
+        ...params,
+        context: { data: params.context.data, get cancelled() { return switched || params.context.cancelled } },
+      })
+    } finally {
+      stop()
+    }
+  }
+
+  private async review({ callbacks, context }: CommandExecuteParams): Promise<string> {
     const project = useProjectStore.getState().currentProject
     if (!project) throw new Error(t('common.noProject'))
 
@@ -59,14 +84,23 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
 
     const { parseDraftMeta } = await import('../chapter-workflow')
     const baseDraft = await parseDraftMeta(this.params.draftPath)
-    if (!baseDraft) throw new Error(t('common.baseDraftNotFound'))
+    if (!baseDraft || baseDraft.chapterNumber !== this.params.chapterNumber) throw new Error(t('common.baseDraftNotFound'))
     const baseVersion = baseDraft.version
     const draftId = String(baseDraft.id)
 
-    // ==========================================
-    // [P3-2] 本地规则审稿先行：零成本、可解释，先落台账；
-    // 即便后续 LLM 审稿失败，规则问题也不会丢。
-    // ==========================================
+    const assertCurrent = () => {
+      if (context.cancelled) throw new WorkflowCancelledError()
+      const dirty = useEditorStore.getState().tabs.some(tab => tab.type === 'chapter' && tab.dirty &&
+        parseDraftIdFromPath(tab.filePath || '') === baseDraft.id)
+      if (dirty) throw new Error('正文有未保存的编辑，请保存后重新审稿')
+    }
+    assertCurrent()
+    const [revIndex, saved] = await Promise.all([
+      ipc.invoke('db:review-next-index', baseDraft.id),
+      ipc.invoke('db:draft-get-full', baseDraft.id),
+    ])
+    if (saved?.content !== draft) throw new Error('稿件已变更，请重新审稿')
+
     // 结构化规则条目：规则审稿的数值闸与 LLM 逐条勾选清单共用
     let ruleItems: RuleItem[] = []
     try {
@@ -82,7 +116,6 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
     // [N2] 时间校准：把正文里的时间表达与已确认时间轴/章纲窗口比对（纯本地，不调模型）
     const timelineFindings = await this.buildTimelineFindings(draft, draftId)
     const ruleFindings = [...localFindings, ...numericFindings, ...timelineFindings]
-    await this.replaceFindings(ruleFindings)
     if (numericFindings.length > 0) callbacks.log(`  ⚖️ 规则数值闸命中 ${numericFindings.length} 处`)
     if (timelineFindings.length > 0) callbacks.log(`  ⏱️ 时间校准命中 ${timelineFindings.length} 处`)
     callbacks.log(t('reviewChapter.ruleReviewDone', {
@@ -96,11 +129,10 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
     // 既避免未来章节/旧稿污染，也避免审稿 prompt 过长导致 JSON 解析失败。
     let contextSummary = t('reviewChapter.noContextReference')
     try {
-      const recent = await ipc.invoke('db:canon-summary-list-recent', 2) as Array<{
-        chapterNumber?: number
-        title?: string
-        summary?: string
-      }>
+      const previous = this.params.chapterNumber - 1
+      const recent = previous >= 1
+        ? await ipc.invoke('db:canon-summary-list-range', Math.max(1, previous - 1), previous)
+        : []
       if (recent.length > 0) {
         contextSummary = recent
           .map((s) => `【第${s.chapterNumber}章${s.title ? ` ${s.title}` : ''}】\n${s.summary || ''}`)
@@ -118,34 +150,37 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
     // 本章蓝图（同时供世界观切片与规则匹配使用；取不到时降级为空信息）
     const blueprintForSlice = await ipc.invoke('db:blueprint-get', this.params.chapterNumber).catch(() => null)
 
-    // 世界设定切片：审稿员需要看到关卡卡字段/奖励上限/准入表这些结构化事实，
-    // 而不是只靠 Canon 摘要推断。
+    // 世界设定切片用于直接核对本书条目与章纲引用。
     const worldSlice = buildWorldSettingSlice(
       project.novelConfig.worldSetting || '',
       {
-        chapterNumber: this.params.chapterNumber,
         title: blueprintForSlice?.title || '',
+        purpose: blueprintForSlice?.purpose || '',
         keyEvents: blueprintForSlice?.keyEvents || '',
-        characters: (blueprintForSlice?.characters as string[]) || [],
-        scenes: (blueprintForSlice?.scenes as unknown as Array<Record<string, unknown>>) || [],
-        knowledgeQueryHint: '',
-      } as unknown as Parameters<typeof buildWorldSettingSlice>[1],
+        scenes: blueprintForSlice?.scenes,
+      },
       { maxChars: 12000 },
     )
     if (worldSlice) callbacks.log(`  🧭 世界观切片：${worldSlice.length} 字`)
 
     // 规则：结构化三层注入（审稿必须看到全部硬规则）
     let ruleInjectionText = fallbackRulebookText(project.novelConfig.rulebook || '')
+    let rulesToVerify: RuleItem[] = []
+    let unexpandedHardRules: RuleItem[] = []
     try {
       if (ruleItems.length > 0) {
         const injection = buildRulebookInjection(ruleItems, {
           title: blueprintForSlice?.title,
           keyEvents: blueprintForSlice?.keyEvents,
+          userGuidance: blueprintForSlice?.userGuidance,
           characters: (blueprintForSlice?.characters as string[]) || [],
           scenes: (blueprintForSlice?.scenes as unknown as Array<Record<string, unknown>>),
         })
-        // [P8] 追加逐条勾选要求：模型必须对每条硬规则给出 pass/violation/unclear
-        const compliance = buildRuleComplianceSection(ruleItems)
+        const omittedCodes = new Set(injection.omittedCodes)
+        const hardRules = ruleItems.filter(rule => rule.active && rule.severity === 'hard')
+        rulesToVerify = hardRules.filter(rule => !omittedCodes.has(rule.code))
+        unexpandedHardRules = hardRules.filter(rule => omittedCodes.has(rule.code))
+        const compliance = buildRuleComplianceSection(rulesToVerify, true)
         ruleInjectionText = compliance ? `${injection.text}\n\n${compliance}` : injection.text
         callbacks.log(`  📜 规则注入：${injection.stats.injected}/${injection.stats.total} 条（硬规则 ${injection.stats.hard} 条，未展开 ${injection.stats.omitted} 条）`)
       }
@@ -154,7 +189,7 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
     // 章纲时间线：审稿需要核对正文事件次序与设定时间
     let timelineText = ''
     try {
-      timelineText = await ipc.invoke('db:timeline-context', this.params.chapterNumber)
+      timelineText = await ipc.invoke('db:timeline-context', this.params.chapterNumber, false)
     } catch { /* 忽略 */ }
     if (timelineText) callbacks.log(`  ⏳ 时间线参考：${timelineText.length} 字`)
 
@@ -164,7 +199,7 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
     // 模板槽位只留指引文本，不再把同一份内容在 prompt 里重复一遍；
     // 仅在 Canon 构造失败时回退为直读角色卡与世界观（各多一次 IPC）。
     // ==========================================
-    const promptBuilder = new ReviewPromptBuilder(template)
+    const promptBuilder = new ReviewPromptBuilder(template).withCanonContext('')
     let characterState = '（见上方 Canon 上下文 · 当前人物状态）'
     let worldBuilding = '（见上方正史摘要与规则区）'
     try {
@@ -176,7 +211,7 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
         ipc.invoke("db:character-get-all").catch(() => []),
         snapshotChapter >= 1
           ? ipc.invoke("db:character-snapshot-map", snapshotChapter).catch(() => ({}))
-          : Promise.resolve({} as Record<string, unknown>),
+          : Promise.resolve({} as Record<string, CharacterStateData>),
       ]);
       const blueprint = blueprintForSlice
       if (prevSnapshots && Object.keys(prevSnapshots).length > 0) {
@@ -196,7 +231,7 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
         characters: (allCharacters || []).map(c => ({
           name: c.name,
           role: c.role,
-          currentState: (prevSnapshots as Record<string, any>)?.[c.name] ?? c.currentState,
+          currentState: (prevSnapshots as Record<string, CharacterStateData>)?.[c.name] ?? c.currentState,
         })),
         chapterGoal: `第${this.params.chapterNumber}章审稿`,
         previousEnding: "",
@@ -204,8 +239,8 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
         writingStyle: project.novelConfig.writingStyle || "",
         globalGuidance: project.novelConfig.globalGuidance || "",
       });
-      const protagonistName = (allCharacters || []).find(c => c.role === 'protagonist')?.name || '商临野'
-      const focusCharacters = Array.from(new Set([protagonistName, ...((blueprint?.characters as string[]) || [])]))
+      const protagonistName = (allCharacters || []).find(c => c.role === 'protagonist')?.name
+      const focusCharacters = Array.from(new Set([...(blueprint?.characters || []), ...(protagonistName ? [protagonistName] : [])]))
       promptBuilder.withCanonContext(renderCompactCanonContext(canon, { focusCharacters }));
       callbacks.log(t('canon.reviewContextInjected', { timeline: canon.timeline.length, characters: focusCharacters.length }));
     } catch (e) {
@@ -216,13 +251,21 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
 
     promptBuilder
       .withChapterContent(draft)
+      .withChapterOutline(blueprintForSlice ? JSON.stringify({
+        title: blueprintForSlice.title,
+        purpose: blueprintForSlice.purpose,
+        keyEvents: blueprintForSlice.keyEvents,
+        scenes: blueprintForSlice.scenes,
+        userGuidance: blueprintForSlice.userGuidance,
+      }, null, 2) : '')
       .withCharacterStates(characterState)
       .withGlobalSummary([contextSummary, timelineText].filter(Boolean).join('\n\n'))
       .withWorldBuilding(worldSlice || worldBuilding)
-      .withSystemRules(ruleInjectionText)
-      .withReviewFocus(this.params.reviewFocus || '')
+      .withSystemRules(ruleInjectionText, true)
+      .withReviewFocus([await loadPlatformPolicy('review'), project.novelConfig.reviewGuidance?.trim(), this.params.reviewFocus?.trim()].filter(Boolean).join('\n\n'))
       .withForeshadowing(foreshadowText)
 
+    assertCurrent()
     callbacks.log(t('reviewChapter.callingReviewer'))
 
     // 期望 JSON 格式返回
@@ -237,51 +280,46 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
 
     const reviewResultClean = this.stripThinkingTags(reviewResultRaw)
 
-    const revIndex = await ipc.invoke('db:review-next-index', baseDraft.id)
-
-    let parsedResult
-    try {
-      parsedResult = this.parseJSON(reviewResultClean)
-    } catch {
-      callbacks.log(t('reviewChapter.parseFailed'))
-      parsedResult = { summary: t('reviewChapter.parseFallback'), items: [] }
-    }
-
-    // ==========================================
-    // [P3-3] LLM 审稿结果映射为 review_findings，
-    // 与规则审稿按原文证据去重；同一处问题取更高严重度。
-    // ==========================================
+    assertCurrent()
+    let parsedResult: Record<string, unknown> = {}
+    try { parsedResult = this.parseJSON(reviewResultClean) } catch { /* handled below */ }
     const normalizedReview = normalizeReviewResult(parsedResult)
-    const llmFindings = normalizedReview
-      ? reviewResultToFindings(normalizedReview, this.params.chapterNumber, draftId)
-      : []
+    if (!normalizedReview) {
+      if (this.params.retryInvalidResult) return reviewResultClean
+      throw new Error('审稿模型未返回有效的检查结果，请重试')
+    }
+    const llmFindings = reviewResultToFindings(normalizedReview, this.params.chapterNumber, draftId)
     // [P8] 逐条勾选结果：violation → error，unclear → warning
-    const verdicts = parseRuleVerdicts(parsedResult)
-    const verdictFindings = verdicts.length > 0
-      ? ruleVerdictFindings(verdicts, ruleItems, this.params.chapterNumber, draftId)
-      : []
+    const declared = new Map(parseRuleVerdicts(parsedResult).map(verdict => [verdict.ruleCode, verdict]))
+    const verdicts = [
+      ...rulesToVerify.map(rule => {
+        const item = declared.get(rule.code)
+        if (!item) return { ruleCode: rule.code, verdict: 'unclear' as const, quote: '', reason: '模型未完成此项' }
+        if (item.verdict === 'violation' && (!item.quote || !draft.includes(item.quote))) {
+          return { ...item, verdict: 'unclear' as const, quote: '', reason: '模型未提供可定位的原文证据' }
+        }
+        return item
+      }),
+      ...unexpandedHardRules.map(rule => ({ ruleCode: rule.code, verdict: 'unclear' as const, quote: '', reason: '规则全文超出本次上下文预算' })),
+    ]
+    const verdictFindings = ruleVerdictFindings(verdicts, ruleItems, this.params.chapterNumber, draftId)
     if (verdicts.length > 0) {
       callbacks.log(`  ✅ 规则勾选：${verdicts.length} 条（违规 ${verdicts.filter(v => v.verdict === 'violation').length}，无法判定 ${verdicts.filter(v => v.verdict === 'unclear').length}）`)
     }
     const mergedFindings = mergeWithRuleFindings(ruleFindings, [...llmFindings, ...verdictFindings])
-    await this.replaceFindings(mergedFindings)
-    callbacks.log(t('reviewChapter.findingsPersisted', { count: mergedFindings.length }))
-
-    // [P3-1] 审稿完成即推进到 reviewed（不影响审稿结论本身的落库）
-    await advanceChapterStage(this.params.chapterNumber, 'reviewed')
-
-    await ipc.invoke('db:review-create', {
-      baseDraftId: baseDraft.id,
-      reviewIndex: revIndex,
-      content: JSON.stringify(parsedResult, null, 2),
+    const reportContent = JSON.stringify({ ...parsedResult, ...normalizedReview, rule_verdicts: verdicts }, null, 2)
+    const reportId = await ipc.invoke('db:review-commit', {
+      projectPath: project.path, baseDraftId: baseDraft.id, chapterNumber: this.params.chapterNumber,
+      version: baseVersion, expectedBody: draft, reviewIndex: revIndex, content: reportContent, findings: mergedFindings,
     })
+    const rank = { error: 0, warning: 1, info: 2 }
+    const issues = [...mergedFindings].sort((a, b) => rank[a.severity] - rank[b.severity]).slice(0, 3)
+      .map(f => ({ severity: f.severity, message: f.message.slice(0, 190), evidence: f.evidence?.slice(0, 100) }))
+    this.receipt = { reportId, reviewIndex: revIndex, findings: mergedFindings.length, summary: normalizedReview.summary, issues }
+    callbacks.log(t('reviewChapter.findingsPersisted', { count: mergedFindings.length }))
+    if (!context.cancelled) globalEventBus.emit('REVIEW_FINDINGS_UPDATED', { chapterNumber: this.params.chapterNumber })
 
-    // 将审稿报告 JSON 序列化为字符串，作为 content 传给 Tab
-    // EditorArea 渲染 ReviewReport 的条件：activeTab.content 存在
-    const reportContent = JSON.stringify(parsedResult, null, 2)
-
-    if (!this.params.silent) {
-      const { useEditorStore } = await import('../../../stores/editor-store')
+    if (!this.params.silent && !context.cancelled) {
       const pseudoReviewPath = `moshu://draft/ch${this.params.chapterNumber}/v${baseVersion}/review${revIndex}`
       useEditorStore.getState().openFile({
         id: `review-${this.params.draftPath}-${revIndex}`,
@@ -312,18 +350,17 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
         ipc.invoke('db:asset-list', 'item').catch(() => []),
         snapshotChapter >= 1
           ? ipc.invoke('db:character-snapshot-map', snapshotChapter).catch(() => ({}))
-          : Promise.resolve({} as Record<string, any>),
+          : Promise.resolve({} as Record<string, CharacterStateData>),
       ])
 
       // 与 LLM 审稿一致：规则校验也以「上一章末」的状态为准
-      const snapshotOf = (c: any) => (prevSnapshots as Record<string, any>)?.[c.name] ?? c.currentState ?? {}
+      const snapshotOf = (c: CharacterData): Partial<CharacterStateData> => (prevSnapshots as Record<string, CharacterStateData>)?.[c.name] ?? c.currentState ?? {}
 
-      const povCharacter = (blueprint?.characters ?? []).find((name) => !!name)
+      const bannedWords = useProjectStore.getState().currentProject?.novelConfig.bannedTerms
       const ruleCharacters: RuleReviewCharacter[] = (characters || [])
         .filter((c) => !!c.name)
         .map((c) => ({
           name: c.name,
-          isPov: c.name === povCharacter,
           location: snapshotOf(c).location || undefined,
           keyItems: snapshotOf(c).keyItems || undefined,
         }))
@@ -355,7 +392,7 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
         ...reviewChapterRules({
           chapterNumber: this.params.chapterNumber,
           content,
-          povCharacter,
+          bannedWords,
           characters: ruleCharacters,
           items,
         }),
@@ -452,23 +489,6 @@ export class ReviewChapterCommand extends BaseWorkflowCommand<string> {
         }))
     } catch {
       return []
-    }
-  }
-
-  /** 用最新一轮审稿结果替换本阶段的 findings（规则 + LLM 一起重写） */
-  private async replaceFindings(findings: ReviewFindingInput[]): Promise<void> {
-    try {
-      await ipc.invoke('db:review-finding-clear-stage', this.params.chapterNumber, RULE_REVIEW_STAGE)
-      await ipc.invoke('db:review-finding-clear-stage', this.params.chapterNumber, LLM_REVIEW_STAGE)
-      // 逐条规则勾选也随本轮重写：不清会留下上一轮的陈旧违规条目阻断定稿
-      await ipc.invoke('db:review-finding-clear-stage', this.params.chapterNumber, RULE_COMPLIANCE_STAGE)
-      if (findings.length > 0) {
-        await ipc.invoke('db:review-finding-add-many', findings)
-      }
-      // 台账已更新：驱动编辑器内的审稿抽屉与大纲阶段刷新
-      globalEventBus.emit('REVIEW_FINDINGS_UPDATED', { chapterNumber: this.params.chapterNumber })
-    } catch {
-      // 台账写入失败不阻断审稿主流程
     }
   }
 

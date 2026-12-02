@@ -31,16 +31,17 @@ function unitPattern(): string {
 
 export interface RuleVerdict {
   ruleCode: string
-  verdict: 'pass' | 'violation' | 'unclear'
+  verdict: 'pass' | 'violation' | 'not_applicable' | 'unclear'
   quote: string
   reason: string
 }
 
 /** 追加到规则注入文本后的「逐条勾选」要求（只对硬规则生效） */
-export function buildRuleComplianceSection(items: RuleItem[]): string {
+export function buildRuleComplianceSection(items: RuleItem[], fullBodiesInPrompt = false): string {
   const hard = items.filter(item => item.active && item.severity === 'hard' && item.code)
   if (hard.length === 0) return ''
   const list = hard.map(item => {
+    if (fullBodiesInPrompt) return `[${item.code}] ${item.title}`
     const body = item.body.length > CHECKLIST_BODY_LIMIT
       ? `${item.body.slice(0, CHECKLIST_BODY_LIMIT)}…`
       : item.body
@@ -50,8 +51,8 @@ export function buildRuleComplianceSection(items: RuleItem[]): string {
   return [
     '【硬规则逐条勾选要求】',
     '请对下列每条硬规则单独判定，并在返回的 JSON 顶层额外输出 rule_verdicts 数组：',
-    '{"rule_verdicts":[{"rule_code":"R-1-1","verdict":"pass|violation|unclear","quote":"原文证据","reason":"判定理由"}]}',
-    '要求：每条硬规则必须出现一条记录，不得省略；无违规写 pass，无法判断写 unclear（并在 reason 说明缺什么信息）。',
+    '{"rule_verdicts":[{"rule_code":"R-1-1","verdict":"pass|violation|not_applicable|unclear","quote":"原文证据","reason":"判定理由"}]}',
+    '逐条输出：本章触发且核查通过为 pass，触发且冲突为 violation，未触发为 not_applicable，资料不足为 unclear。注明触发条件和适用例外。',
     '若正文违反某条硬规则，还必须同时在 items 中给出一条 error 级别的问题。',
     '规则清单：',
     list,
@@ -75,7 +76,7 @@ export function parseRuleVerdicts(raw: unknown): RuleVerdict[] {
     const verdict: RuleVerdict['verdict'] =
       rawVerdict === 'pass' || rawVerdict === '通过' ? 'pass'
         : rawVerdict === 'violation' || rawVerdict === '违规' || rawVerdict === 'fail' ? 'violation'
-          : 'unclear'
+          : rawVerdict === 'not_applicable' || rawVerdict === '不适用' ? 'not_applicable' : 'unclear'
     verdicts.push({
       ruleCode: code,
       verdict,
@@ -96,9 +97,10 @@ export function ruleVerdictFindings(
   const byCode = new Map(items.map(item => [item.code, item]))
   const findings: ReviewFindingInput[] = []
   for (const verdict of verdicts) {
-    if (verdict.verdict === 'pass') continue
+    if (verdict.verdict === 'pass' || verdict.verdict === 'not_applicable') continue
     const item = byCode.get(verdict.ruleCode)
-    const title = item?.title || '未匹配到条目'
+    if (!item?.active || item.severity !== 'hard') continue
+    const title = item.title
     const category = `规则合规 · ${verdict.ruleCode}`
     if (verdict.verdict === 'violation') {
       findings.push({

@@ -49,6 +49,17 @@ F1/E2/D4。
 `
 
 describe('世界设定切片', () => {
+  it('保留普通小说的短设定原文，并优先选取超长设定里被本章点名的条目', () => {
+    const short = '## 渡口\n渡船开航后不能改签。'
+    expect(buildWorldSettingSlice(short, { title: '首航' })).toBe(short)
+    const long = `## 山谷\n${'甲'.repeat(6000)}\n\n## 东平码头\n楼梯挡住视线。\n\n## 旧街\n${'乙'.repeat(6000)}`
+    const slice = buildWorldSettingSlice(long, { keyEvents: '走到东平码头' }, { maxChars: 3000 })
+    expect(slice).toContain('楼梯挡住视线')
+    expect(slice).toContain('未纳入本次上下文')
+    expect(slice).not.toContain('试炼')
+    expect(slice.length).toBeLessThanOrEqual(3000)
+  })
+
   it('命中当前关卡卡时只带该卡与全局规则，不带人物势力长段', () => {
     const out = buildWorldSettingSlice(WORLD, {
       title: '禁区',

@@ -9,13 +9,54 @@
  * - _…Complete：类型里新增了通道却没登记到这里 → 编译报错（报错信息里会列出漏掉的通道名）
  */
 import type { InvokeChannel, EventChannel } from './ipc-channels'
+import { authorRoomInvokeChannels } from './author-rooms'
+import { authorConversationInvokeChannels } from './author-conversation'
+import { cycleChannels } from './author-cycle'
+import { transferChannels } from './author-transfer'
+import { legacyImportChannels } from './author-legacy-import'
+import { AUTHOR_MEDIA_CONNECTOR_CHANNELS } from './author-media-connector'
 
 export const INVOKE_CHANNELS = [
+  ...authorRoomInvokeChannels, ...AUTHOR_MEDIA_CONNECTOR_CHANNELS, ...transferChannels, ...legacyImportChannels,
+  ...authorConversationInvokeChannels, ...cycleChannels,
+  'author-core:wake-prefs-get', 'author-core:wake-prefs-update',
+  'author-core:appointment-page', 'author-core:appointment-save', 'author-core:appointment-cancel', 'author-core:main-thread-event',
   'agent:state-read', 'agent:state-write',
+  'agent:threads-read', 'agent:threads-write',
+  'author-core:inspect', 'author-core:write', 'author-core:cancel',
+  'author-core:write-internal', 'author-core:execution-open', 'author-core:writing-receipts', 'author-core:snapshot-get', 'author-core:snapshot-publish',
+  'author-core:experience-plan', 'author-core:reading-pick', 'author-core:reading-enroll', 'author-core:reading-study-full', 'author-core:reading-study-plan',
+  'author-core:reading-plan-list', 'author-core:reading-plan-create', 'author-core:reading-plan-run', 'author-core:reading-plan-pause', 'author-core:reading-list',
+  'author-core:reading-study-resume',
+  'author-core:reading-notes', 'author-core:reading-note-history', 'author-core:reading-step', 'author-core:reading-pause', 'author-core:reading-rebind',
+  'author-core:reading-remove', 'author-core:reading-usage', 'author-core:reading-schedule', 'author-core:reading-feedback',
+  'author-core:learning-list', 'author-core:directive-list', 'author-core:directive-change', 'author-core:main-thread-id',
+  'author-core:main-thread-page', 'author-core:main-thread-read', 'author-core:request-decide', 'author-core:request-book',
+  'author-core:main-thread-reply', 'author-core:wake', 'author-core:visit-page', 'author-core:diary-page', 'author-core:diary-settings', 'author-core:diary-write',
+  'author-core:shelf-page', 'author-core:shelf-history', 'author-core:shelf-note', 'author-core:shelf-save-work', 'author-core:shelf-status',
+  'author-core:status', 'author-core:set-model', 'author-core:job-list', 'author-core:job-start',
+  'author-core:job-events', 'author-core:job-stop',
+  'author-core:memory-query', 'author-core:memory-propose', 'author-core:memory-mutate', 'author-core:memory-review-batch',
+  'author-core:lesson-feedback-attempt', 'author-core:lesson-feedback-submit',
+  'author-core:growth-state', 'author-core:growth-settings', 'author-core:growth-read', 'author-core:growth-unread',
+  'author-core:memory-history', 'author-core:memory-restore', 'author-core:memory-index-rebuild',
+  'author-core:reference-list', 'author-core:reference-get', 'author-core:reference-edit', 'author-core:reference-create', 'author-core:reference-remove',
+  'author-core:reference-candidates', 'author-core:reference-adopt',
+  'author-core:runtime-get', 'author-core:runtime-update', 'author-core:plugin-check', 'author-core:activity-list', 'author-core:activity-export',
+  'author-core:research-list', 'author-core:research-start', 'author-core:research-stop',
+  'author-core:research-schedule-save', 'author-core:research-schedule-remove',
+  'author-core:autonomy-get', 'author-core:autonomy-update', 'author-core:activity-page', 'author-core:activity-detail',
+  'author-core:account-begin', 'author-core:account-status', 'author-core:account-confirm',
+  'author-core:account-check', 'author-core:account-disconnect',
+  'author-core:bilibili-subtitles', 'author-core:bilibili-subtitles-import',
+  'author-core:envoy-configure', 'author-core:envoy-read', 'author-core:envoy-disable',
+  'author-core:backup-create', 'author-core:backup-preview',
+  'author-core:style-import-preview', 'author-core:style-import-commit', 'author-core:style-trial-list', 'author-core:style-trial-review',
   // 应用窗口
   'app:close-hold', 'app:close-response', 'app:set-close-guard',
   // 全局配置
   'config:get', 'config:get-moshu-home', 'config:set',
+  'policy:list', 'policy:prepare', 'policy:publish', 'policy:cancel', 'policy:remove',
   // 项目库：备份
   'db:backup-now', 'db:backup-open-dir',
   // 项目库：蓝图
@@ -50,7 +91,7 @@ export const INVOKE_CHANNELS = [
   'db:character-history-list', 'db:character-snapshot-map',
   'db:close',
   // 项目库：草稿
-  'db:draft-create', 'db:draft-get-finalized', 'db:draft-get-full', 'db:draft-get-latest',
+  'db:draft-candidate-state', 'db:draft-create', 'db:draft-get-finalized', 'db:draft-get-full', 'db:draft-get-latest',
   'db:draft-get-max-finalized-chapter', 'db:draft-get-meta', 'db:draft-list', 'db:draft-list-all',
   'db:draft-next-version', 'db:draft-update-content', 'db:draft-update-status', 'db:draft-finalize', 'db:chapter-unfinalize',
   // 项目库：伏笔
@@ -62,14 +103,15 @@ export const INVOKE_CHANNELS = [
   'db:post-process-create-run', 'db:post-process-get-latest-run', 'db:post-process-get-steps',
   'db:post-process-is-all-passed', 'db:post-process-mark-step-failed', 'db:post-process-mark-step-ok',
   // 项目库：核心配置
-  'db:project-core-get', 'db:project-core-update',
+  'db:project-core-get', 'db:project-core-update', 'db:inspector-book-text-save',
   'db:rule-items-list', 'db:rule-items-save', 'db:rule-items-seed', 'db:rule-snapshot-list', 'db:rule-snapshot-get', 'db:rule-snapshot-restore',
   'db:timeline-events-get', 'db:timeline-events-all', 'db:timeline-events-save',
   'db:timeline-config-get', 'db:timeline-config-save', 'db:timeline-validate', 'db:timeline-context',
   'db:rehearsal-context',
   // 项目库：审稿与修稿
-  'db:review-create', 'db:review-get-full', 'db:review-get-latest', 'db:review-list', 'db:review-next-index',
+  'db:review-commit', 'db:review-create', 'db:review-get-full', 'db:review-get-latest', 'db:review-list', 'db:review-next-index',
   'db:revision-create', 'db:revision-get-full', 'db:revision-get-pending', 'db:revision-list',
+  'db:revision-list-pending', 'db:revision-preview', 'db:revision-resolve',
   'db:revision-mark-discarded', 'db:revision-mark-merged', 'db:revision-next-index',
   // 项目库：全局搜索
   'db:search-chapters',
@@ -104,6 +146,7 @@ export const INVOKE_CHANNELS = [
 
 /** 主进程 → 渲染进程的事件通道 */
 export const EVENT_CHANNELS = [
+  'author-core:open-letter',
   'app:before-close',
   'llm:stream-chunk',
   'llm:stream-done',

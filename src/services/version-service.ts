@@ -7,6 +7,8 @@
 
 import { ipc } from './ipc-client'
 import i18n from '../i18n'
+import { countDraftWords } from './text-integrity'
+import type { DraftWriterRecord } from '../shared/author-core'
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'dialogs', ...opts })
 
@@ -25,41 +27,66 @@ export interface VersionRecord {
   id: number
   version: number
   type: string
+  status: string
+  source: string
   word_count: number
   created_at: string
+  writer?: DraftWriterRecord
 }
 
-/** 获取项目的所有章节 (现在从蓝图获取) */
-export async function getChapters(): Promise<ChapterRecord[]> {
-  const blueprints = (await ipc.invoke('db:blueprint-get-all')) as unknown as Array<Record<string, unknown>>
+/** 获取现有蓝图的章节元数据。 */
+export async function getChapters(projectPath?: string): Promise<ChapterRecord[]> {
+  const blueprints = await ipc.invoke('db:blueprint-get-all', projectPath)
   return blueprints.map(bp => ({
     chapter_id: String(bp.chapterNumber),
     file_path: '',
-    file_name: String(bp.title || t('versionService.chapterFallback', { number: bp.chapterNumber })),
+    file_name: bp.title || t('versionService.chapterFallback', { number: bp.chapterNumber }),
     updated_at: '',
-    chapter_number: bp.chapterNumber as number,
+    chapter_number: bp.chapterNumber,
     status: 'draft',
   }))
 }
 
+export async function getVersionChapterPreview(projectPath: string, chapterNumber?: number) {
+  const [blueprints, drafts] = await Promise.all([
+    ipc.invoke('db:blueprint-get-all', projectPath),
+    ipc.invoke('db:draft-list-all'),
+  ])
+  const titleByNumber = new Map(blueprints.map(blueprint => [blueprint.chapterNumber, blueprint.title]))
+  const writtenNumbers = new Set(drafts.filter(draft => draft.status !== 'archived').map(draft => draft.chapterNumber))
+  const describe = (number: number) => ({ number, title: titleByNumber.get(number) || '' })
+  return {
+    recent: [...writtenNumbers].sort((a, b) => b - a).slice(0, 3).map(describe),
+    selected: chapterNumber === undefined ? null : describe(chapterNumber),
+  }
+}
+
 /** 获取章节的版本列表 (草稿列表) */
-export async function getChapterVersions(chapterId: string): Promise<VersionRecord[]> {
-  const chapterNumber = parseInt(chapterId)
-  if (isNaN(chapterNumber)) return []
-  const drafts = (await ipc.invoke('db:draft-list', chapterNumber)) as unknown as Array<Record<string, unknown>>
-  return drafts.map(d => ({
-    id: d.id as number,
-    version: d.version as number,
-    type: d.status === 'finalized' ? 'final' : (d.status === 'revised' ? 'refined' : 'draft'),
-    word_count: (d.wordCount as number) || 0,
-    created_at: String(d.createdAt),
+export async function getChapterVersions(chapterId: string | number): Promise<VersionRecord[]> {
+  const chapterNumber = Number(chapterId)
+  if (!Number.isSafeInteger(chapterNumber) || chapterNumber < 1) return []
+  const drafts = await ipc.invoke('db:draft-list', chapterNumber)
+  return drafts.sort((a, b) => b.version - a.version).map(draft => ({
+    id: draft.id,
+    version: draft.version,
+    type: draft.status === 'finalized' ? 'final' : (draft.status === 'revised' ? 'refined' : 'draft'),
+    status: draft.status,
+    source: draft.source,
+    word_count: draft.wordCount,
+    created_at: draft.createdAt,
+    writer: draft.writer,
   }))
 }
 
+export function getCurrentVersion(versions: readonly VersionRecord[]): VersionRecord | undefined {
+  return versions.find(version => version.status === 'finalized') ?? versions.find(version => version.status !== 'archived')
+}
+
 /** 获取版本内容 */
-export async function getVersionContent(versionId: number): Promise<string | null> {
-  const draft = (await ipc.invoke('db:draft-get-full', versionId)) as { content?: string } | null
-  return draft?.content || null
+export async function getVersionContent(versionId: number, projectPath?: string, chapterNumber?: number): Promise<string | null> {
+  const draft = await ipc.invoke('db:draft-get-full', versionId, projectPath)
+  if (!draft || (chapterNumber !== undefined && draft.chapterNumber !== chapterNumber)) return null
+  return draft.content
 }
 
 /**
@@ -82,16 +109,18 @@ export function noChapterContentMessage(): string {
 export async function createVersionFromContent(
   chapterNumber: number,
   content: string,
+  projectPath?: string,
 ): Promise<{ success: boolean; id?: number; version?: number; error?: string }> {
-  const version: number = await ipc.invoke('db:draft-next-version', chapterNumber)
+  // 带项目路径时由主进程在创建事务中分配版本号。
+  const version = projectPath === undefined ? await ipc.invoke('db:draft-next-version', chapterNumber) : 1
   const res = await ipc.invoke('db:draft-create', {
     chapterNumber,
     version,
     source: 'rewrite',
     content,
-    wordCount: content.length,
-  })
-  return res.success ? { success: true, id: res.id, version } : { success: false, error: res.error }
+    wordCount: countDraftWords(content),
+  }, projectPath)
+  return res.success ? { success: true, id: res.id, version: res.version ?? version } : { success: false, error: res.error }
 }
 
 /** 回退到某个历史版本，创建新草稿 */

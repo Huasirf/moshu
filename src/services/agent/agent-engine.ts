@@ -12,7 +12,7 @@
  */
 
 import i18n from '../../i18n'
-import { toolRegistry, type ToolResult, type ToolArtifact } from './tool-registry'
+import { toolRegistry, type ToolResult, type ToolArtifact, type AgentToolContext } from './tool-registry'
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'panels', ...opts })
 
@@ -38,6 +38,7 @@ export interface ToolCallInfo {
   status: 'pending' | 'running' | 'completed' | 'failed' | 'waiting_confirm'
   result?: string
   error?: string
+  planSteps?: ToolResult['planSteps']
   /** Tool 来源标记 */
   source?: string
 }
@@ -50,6 +51,7 @@ export interface AgentEngineCallbacks {
   onToolCallStart: (toolCall: ToolCallInfo) => void
   /** Tool 调用完成 */
   onToolCallComplete: (toolCall: ToolCallInfo) => void
+  onToolArtifacts?: (artifacts: ToolArtifact[]) => void
   /** Tool 需要用户确认 */
   onToolCallConfirmRequired: (toolCall: ToolCallInfo) => Promise<boolean>
   /** 全部完成 */
@@ -92,6 +94,7 @@ export async function runAgentLoop(
   abortSignal?: AbortSignal,
   assertContext?: () => void,
   strictProtocol = false,
+  toolContext?: AgentToolContext,
 ): Promise<void> {
   const allToolCalls: ToolCallInfo[] = []
   const allArtifacts: ToolArtifact[] = []
@@ -165,7 +168,7 @@ export async function runAgentLoop(
       .trim()
     if (textContent) {
       callbacks.onTextChunk(textContent)
-      fullAssistantText += textContent
+      fullAssistantText = [fullAssistantText, textContent].filter(Boolean).join('\n\n')
     }
 
     // 如果没有 tool_call，循环结束
@@ -230,17 +233,24 @@ export async function runAgentLoop(
       if (abortSignal?.aborted) toolAbort.abort()
 
       try {
-        const result = await executeToolWithTimeout(args => tool.execute(args, { signal: toolAbort.signal, modelId }), tc.arguments, tool.timeoutMs ?? TOOL_TIMEOUT_MS, cancelTool)
+        const result = await executeToolWithTimeout(
+          args => tool.execute(args, { ...toolContext, signal: toolAbort.signal, modelId }),
+          tc.arguments, tool.timeoutMs ?? TOOL_TIMEOUT_MS, cancelTool,
+        )
+        if (abortSignal?.aborted) { callbacks.onDone(fullAssistantText, allToolCalls, allArtifacts); return }
+        assertContext?.()
 
         // 截断过长的结果
         const truncatedContent = truncateResult(result.content, tool.maxResultChars ?? TOOL_RESULT_MAX_CHARS)
 
         toolCallInfo.status = result.success ? 'completed' : 'failed'
         toolCallInfo.result = truncatedContent
+        if (result.planSteps) toolCallInfo.planSteps = result.planSteps
         if (result.error) toolCallInfo.error = result.error
         if (result.artifacts) allArtifacts.push(...result.artifacts)
 
         callbacks.onToolCallComplete(toolCallInfo)
+        if (result.artifacts?.length) callbacks.onToolArtifacts?.(result.artifacts)
 
         if (result.success) {
           observationParts.push(`<tool_result name="${tc.name}">\n${truncatedContent}\n</tool_result>`)

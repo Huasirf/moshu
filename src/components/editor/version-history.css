@@ -1,0 +1,122 @@
+.version-history {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  color: var(--color-text);
+}
+
+.version-history-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  flex: none;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.version-history-header svg { color: var(--color-text-secondary); }
+.version-history-header h1 { margin: 0; font-size: 14px; font-weight: 650; }
+
+.version-history-main {
+  width: 100%;
+  max-width: 800px;
+  min-height: 0;
+  margin-inline: auto;
+  padding: 16px clamp(10px, 4%, 28px) 24px;
+  overflow-y: auto;
+}
+
+.version-history-recent {
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.version-history-recent h2,
+.version-history-detail h2 { margin: 0 0 8px; font-size: 13px; font-weight: 650; }
+.version-history-recent h2 { color: var(--color-text-secondary); font-size: 12px; }
+.version-history-chapter-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.version-history-chapter-buttons button {
+  min-width: 0;
+  max-width: min(220px, 100%);
+  padding: 5px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  text-align: start;
+  font-size: 12px;
+}
+
+.version-history-chapter-buttons button span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.version-history-chapter-buttons button:hover,
+.version-history-chapter-buttons button[aria-pressed=true] { background: var(--color-hover); color: var(--color-text); }
+.version-history-chapter-buttons button[aria-pressed=true] { border-color: var(--color-accent); }
+.version-history-chapter-buttons button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+.version-history-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--color-border); }
+.version-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 14px;
+  padding-block: 9px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.version-history-row-main,
+.version-history-actions,
+.version-history-meta,
+.version-history-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.version-history-row-main strong { font-size: 13px; font-variant-numeric: tabular-nums; }
+.version-history-actions { gap: 4px; }
+.version-history-status,
+.version-history-current {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--color-hover);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.version-history-status[data-status=finalized] { color: var(--color-success); }
+.version-history-current { color: var(--color-accent); }
+.version-history-meta,
+.version-history-notice { color: var(--color-text-secondary); font-size: 12px; }
+.version-history-notice { margin-block: 10px; }
+.version-history-notice[role=alert] { color: var(--color-error); }
+.version-history-writer {
+  min-width: 0;
+  margin-block: 3px;
+  color: var(--color-text-secondary);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.version-history-writer summary { cursor: pointer; }
+
+.version-history-writer-calls {
+  display: grid;
+  gap: 8px;
+  margin-block: 6px;
+  padding-inline-start: 20px;
+  list-style: decimal;
+}
+
+.version-history-writer-calls > li {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.version-history-call-heading { color: var(--color-text); font-weight: 650; }
+.version-history-call-evidence { display: grid; gap: 4px; margin-block-start: 4px; }
+.version-history-call-evidence dt { display: inline; font-weight: 550; }
+.version-history-call-evidence dt + dd { display: inline; margin-inline-start: 6px; }
+.version-history-evidence-list { display: grid; gap: 3px; padding: 0; margin-block-start: 3px; }
+.version-history-evidence-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.version-history-evidence-list li span { color: var(--color-text); }

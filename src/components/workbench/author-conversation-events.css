@@ -1,0 +1,83 @@
+.author-conversation-events {
+  display: grid;
+  gap: 12px;
+}
+
+.author-conversation-events > button { justify-self: start; }
+
+.author-conversation-card {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--wb-raised, var(--color-panel));
+  overflow-wrap: anywhere;
+}
+
+.author-conversation-card[data-unread='true'] { border-inline-start: 3px solid var(--color-accent); }
+
+.author-conversation-card > header,
+.author-conversation-heading,
+.author-conversation-actions,
+.author-conversation-request-items > li,
+.author-conversation-evidence > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.author-conversation-card > header,
+.author-conversation-request-items > li,
+.author-conversation-evidence > li { justify-content: space-between; }
+
+.author-conversation-card p,
+.author-conversation-card ul { margin: 0; }
+
+.author-conversation-card :is(time, small),
+.author-conversation-evidence > li > span { color: var(--color-text-secondary); }
+
+.author-conversation-text { color: var(--color-text); line-height: 1.65; white-space: pre-wrap; }
+
+.author-conversation-evidence,
+.author-conversation-request-items {
+  display: grid;
+  gap: 7px;
+  padding: 0;
+  list-style: none;
+}
+
+.author-conversation-request {
+  display: grid;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+}
+
+.author-conversation-request > button { justify-self: start; }
+
+.author-conversation-item-details {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.author-conversation-item-details label,
+.author-conversation-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.author-conversation-link { color: var(--color-text); text-decoration: underline; }
+.author-conversation-link > svg { flex: none; }
+.author-conversation-actions select {
+  max-width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  background: var(--color-panel);
+}

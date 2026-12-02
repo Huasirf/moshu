@@ -5,7 +5,7 @@ import type { StoryDocument, StoryDocumentRef, StoryReadRequest, StoryReadResult
 // Draft text needs an explicit author instruction. Finalized/archived versions remain
 // protected because their canon and downstream publication state require a separate rewrite.
 const fields = {
-  core: { genre: 'genre', subGenre: 'sub_genre', writingStyle: 'writing_style', narrativePov: 'narrative_pov', globalGuidance: 'global_guidance', goldenFinger: 'golden_finger', premise: 'premise', worldbuilding: 'worldbuilding', charactersArch: 'characters_arch', synopsis: 'synopsis' },
+  core: { genre: 'genre', subGenre: 'sub_genre', writingStyle: 'writing_style', reviewGuidance: 'review_guidance', narrativePov: 'narrative_pov', globalGuidance: 'global_guidance', goldenFinger: 'golden_finger', premise: 'premise', worldbuilding: 'worldbuilding', charactersArch: 'characters_arch', synopsis: 'synopsis' },
   blueprint: { title: 'title', role: 'role', purpose: 'purpose', keyEvents: 'key_events', characters: 'characters', suspenseHook: 'suspense_hook', userGuidance: 'user_guidance' },
   character: { role: 'role', appearance: 'appearance', personality: 'personality', background: 'background', abilities: 'abilities', motivation: 'motivation', relationships: 'relationships', arc: 'arc', notes: 'notes' },
   draft: { content: 'body' },
@@ -102,7 +102,7 @@ function writeField(projectPath: string, change: StoryRevision['changes'][number
     // Copy on write: preserve text referenced by earlier revisions/reviews.
     const content = db.prepare('INSERT INTO contents (body) VALUES (?)').run(value)
     db.prepare("UPDATE drafts SET content_id = ?, word_count = ?, status = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(content.lastInsertRowid, undo ? change.draftState.beforeWordCount : value.length, undo ? change.draftState.beforeStatus : change.draftState.afterStatus, change.id)
+      .run(content.lastInsertRowid, undo ? change.draftState.beforeWordCount : value.replace(/\s/g, '').length, undo ? change.draftState.beforeStatus : change.draftState.afterStatus, change.id)
     return
   }
   const result = db.prepare(`UPDATE ${table[change.kind]} SET ${map[change.field]} = ?, updated_at = datetime('now') WHERE ${key[change.kind]} = ?`).run(value, change.id)

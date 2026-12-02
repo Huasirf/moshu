@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { applyReplacements, scanStyle } from '../style-scan'
+import { applyReplacements, scanStyle as scanWritingStyle, type StyleScanOptions } from '../style-scan'
+
+const scanStyle = (text: string, options: StyleScanOptions = {}) => scanWritingStyle(text, { ...options, legacyProfile: true })
+
+it('平台基础允许常见词语和面板，重复套话与本书明确禁词分别提示', () => {
+  const text = '台面是冷的，码头有铁锈味。不是他不想走，而是船还没来。\n【天气】\n【聊天记录】'
+  expect(scanWritingStyle(text).hits).toEqual([])
+  expect(scanWritingStyle(text.repeat(2)).hits).toContainEqual(expect.objectContaining({ kind: 'cliche', count: 2 }))
+  expect(scanWritingStyle(text, { bannedTerms: ['铁锈味'] }).hits).toContainEqual(expect.objectContaining({ kind: 'banned' }))
+})
 
 describe('scanStyle', () => {
   it('统计禁用词命中次数并带上替换建议', () => {
@@ -69,7 +78,7 @@ describe('scanStyle', () => {
   it('旧状态卡与面板夹带非固定字段时命中 cliche', () => {
     const text = '【试炼 第 7 天·白门｜第 16 天·黄门·F 起】\n【接入 世界频道 0/3｜区域频道 0/10】'
     const terms = scanStyle(text).hits.filter((h) => h.kind === 'cliche').map((h) => h.term)
-    expect(terms).toContain('非固定面板状态卡（聊天/商城/频道/试炼/人口/黑潮）')
+    expect(terms.some(term => term.startsWith('非固定面板状态卡'))).toBe(true)
     expect(terms).toContain('固定面板夹带非固定字段')
   })
 

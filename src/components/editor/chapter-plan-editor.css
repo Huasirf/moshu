@@ -1,0 +1,672 @@
+/* 章纲编辑器：可筛选目录 + 章节工作区 + 可折叠场景 */
+
+.chapter-plan-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  container-type: inline-size;
+  background: var(--wb-surface, var(--color-bg));
+  color: var(--color-text);
+  font-family: var(--font-sans);
+}
+
+/* ── 顶部工具栏 ───────────────────────────────────────────── */
+.chapter-plan-toolbar {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 8px clamp(9px, 2cqw, 16px);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--wb-surface, var(--color-bg));
+}
+.chapter-plan-toolbar__heading {
+  min-width: 0;
+}
+.chapter-plan-toolbar__heading h2 {
+  margin: 0;
+  font-size: .91rem;
+  font-weight: 650;
+}
+.chapter-plan-toolbar__heading span {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: .72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chapter-plan-toolbar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  justify-content: flex-end;
+}
+.chapter-plan-toolbar__actions > button { white-space: nowrap; }
+
+.chapter-plan-more { position: relative; }
+.chapter-plan-more > summary { list-style: none; }
+.chapter-plan-more > summary::-webkit-details-marker { display: none; }
+.chapter-plan-more[open] > summary { background: var(--color-hover); }
+.chapter-plan-more__actions {
+  position: absolute;
+  z-index: 4;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-end: 0;
+  display: grid;
+  min-inline-size: 182px;
+  max-inline-size: min(265px, 90cqw);
+  max-block-size: min(50vh, 280px);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--wb-raised, var(--color-panel));
+  box-shadow: var(--shadow-popover);
+}
+.chapter-plan-more__actions > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 5px;
+  color: var(--color-text);
+  text-align: start;
+  font-size: .76rem;
+  cursor: pointer;
+}
+.chapter-plan-more__actions > button:not(:disabled):hover { background: var(--color-hover); }
+.chapter-plan-more__actions > button:disabled { opacity: .5; cursor: default; }
+.chapter-plan-more__actions > button > svg { flex: none; }
+.chapter-plan-more__actions > .chapter-plan-more__danger { color: var(--color-error); }
+
+/* ── 提示条 ───────────────────────────────────────────────── */
+.chapter-plan-notice {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px clamp(10px, 2.4cqw, 16px);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-panel);
+  color: var(--color-text-secondary);
+  font-size: .78rem;
+}
+.chapter-plan-notice--error { color: var(--color-error); }
+
+/* ── 主体：目录 + 编辑区 ──────────────────────────────────── */
+.chapter-plan-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 128px minmax(0, 1fr);
+  overflow: hidden;
+}
+.chapter-plan-body[data-empty=true] { grid-template-rows: auto minmax(0, 1fr); }
+@container (min-width: 640px) {
+  .chapter-plan-body, .chapter-plan-body[data-empty=true] {
+    grid-template-columns: clamp(174px, 25cqw, 224px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+.chapter-plan-directory {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--wb-raised, var(--color-panel));
+}
+@container (min-width: 640px) {
+  .chapter-plan-directory {
+    border-right: 1px solid var(--color-border);
+    border-bottom: 0;
+  }
+}
+.chapter-plan-directory__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 8px 4px 12px;
+}
+.chapter-plan-directory__heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.chapter-plan-directory__title {
+  color: var(--color-text-secondary);
+  font-size: .72rem;
+  font-weight: 600;
+}
+.chapter-plan-directory__count {
+  color: var(--color-text-muted);
+  font-size: .65rem;
+  font-variant-numeric: tabular-nums;
+}
+.chapter-plan-directory__add {
+  flex: none;
+  height: 29px;
+  padding-inline: 6px;
+  font-size: .72rem;
+}
+.chapter-plan-directory__empty {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  color: var(--color-text-muted);
+  font-size: .72rem;
+  text-align: center;
+}
+.chapter-plan-directory__list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0 6px 8px;
+  scrollbar-gutter: stable;
+}
+@container (max-width: 639px) {
+  /*
+   * The directory is a readable vertical pane on narrow workspaces.
+   * Keep its own scroll container so the chapter editor below is never
+   * clipped by the old fixed 128px strip or a horizontal carousel.
+   */
+  .chapter-plan-body:not([data-empty=true]) {
+    grid-template-rows: minmax(220px, .9fr) minmax(0, 1.7fr);
+  }
+  .chapter-plan-directory__list {
+    display: block;
+    min-width: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 0 8px 8px;
+  }
+  .chapter-plan-item {
+    min-width: 0;
+    min-height: 44px;
+    margin-bottom: 3px;
+  }
+  .chapter-plan-item__body {
+    min-width: 0;
+  }
+  .chapter-plan-item__title {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-overflow: clip;
+  }
+}
+
+/* ── 目录搜索 ─────────────────────────────────────────────── */
+.chapter-plan-search {
+  position: relative;
+  flex: none;
+  padding: 0 10px 7px;
+}
+.chapter-plan-search > svg {
+  position: absolute;
+  top: 15px;
+  left: 20px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.chapter-plan-search__input {
+  box-sizing: border-box;
+  height: 30px;
+  width: 100%;
+  min-width: 0;
+  padding-left: 28px;
+  padding-right: 27px;
+  background: var(--color-bg);
+  font-size: .75rem;
+}
+.chapter-plan-search__clear {
+  position: absolute;
+  top: 15px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-hover);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.chapter-plan-search__clear:hover { color: var(--color-text); }
+
+/* ── 目录条目 ─────────────────────────────────────────────── */
+.chapter-plan-item {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: 2px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--color-text-secondary);
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.chapter-plan-item:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.chapter-plan-item.is-selected {
+  border-color: var(--color-border);
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.chapter-plan-item__number {
+  flex: none;
+  width: 22px;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: .68rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  text-align: right;
+}
+.chapter-plan-item.is-selected .chapter-plan-item__number { color: var(--color-accent); }
+.chapter-plan-item__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.chapter-plan-item__title {
+  overflow: hidden;
+  color: inherit;
+  font-size: .78rem;
+  font-weight: 500;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chapter-plan-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--color-text-muted);
+  font-size: .65rem;
+}
+.chapter-plan-item__stale { color: var(--color-warning); }
+.chapter-plan-item__dirty {
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+
+/* ── 章节工作区 ───────────────────────────────────────────── */
+.chapter-plan-document {
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--wb-surface, var(--color-bg));
+  scrollbar-gutter: stable;
+}
+.chapter-plan-document__inner {
+  width: min(100%, 840px);
+  margin: 0 auto;
+  padding: clamp(12px, 3cqw, 28px);
+}
+
+/* ── 当前章标题 ───────────────────────────────────────────── */
+.chapter-plan-chapter {
+  display: grid;
+  gap: 8px;
+  padding-block-end: 18px;
+}
+.chapter-plan-chapter__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-muted);
+  font-size: .74rem;
+}
+.chapter-plan-chapter__dirty { margin-inline-start: auto; color: var(--color-accent); }
+.chapter-plan-chapter .chapter-plan-chapter__fields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
+  margin-block-start: 3px;
+}
+.chapter-plan-title-input {
+  height: auto;
+  min-height: 38px;
+  padding: 2px 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-text);
+  font-size: clamp(1.2rem, 1.35cqw + .85rem, 1.65rem);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.chapter-plan-title-input:hover { border-bottom-color: var(--color-border); }
+.chapter-plan-title-input:focus,
+.chapter-plan-title-input:focus-visible {
+  border-bottom-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 5%, transparent);
+  box-shadow: none;
+  outline: none;
+}
+.chapter-plan-title-input::placeholder {
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
+
+/* ── 结构分组 ─────────────────────────────────────────────── */
+.chapter-plan-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-block: clamp(12px, 2.2cqw, 19px);
+  border-block-start: 1px solid var(--color-border);
+}
+.chapter-plan-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.chapter-plan-section__head h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: .87rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.chapter-plan-section__title {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chapter-plan-section__hint {
+  color: var(--color-text-muted);
+  font-size: .68rem;
+  line-height: 1.5;
+}
+.chapter-plan-section__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.chapter-plan-section__empty {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: .75rem;
+  line-height: 1.6;
+}
+
+/* ── 字段网格 ─────────────────────────────────────────────── */
+.chapter-plan-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.chapter-plan-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.chapter-plan-field--full { grid-column: 1 / -1; }
+.chapter-plan-field > span {
+  color: var(--color-text-muted);
+  font-size: .68rem;
+  line-height: 1.4;
+}
+.chapter-plan-field input,
+.chapter-plan-field select { min-width: 0; }
+.chapter-plan-field textarea {
+  min-height: 64px;
+  line-height: 1.65;
+}
+
+/* ── 场景卡 ───────────────────────────────────────────────── */
+.chapter-plan-scene-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.chapter-plan-scene {
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 6px);
+  background: var(--color-bg);
+}
+.chapter-plan-scene.is-open {
+  border-color: color-mix(in srgb, var(--color-accent) 30%, var(--color-border));
+}
+.chapter-plan-scene__head {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+}
+.chapter-plan-scene__toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+.chapter-plan-scene__toggle:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.chapter-plan-scene__chevron {
+  flex: none;
+  transform: rotate(-90deg);
+  transition: transform .16s ease;
+}
+.chapter-plan-scene.is-open .chapter-plan-scene__chevron { transform: rotate(0deg); }
+.chapter-plan-scene__number {
+  flex: none;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: .66rem;
+}
+.chapter-plan-scene__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: .78rem;
+  font-weight: 500;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chapter-plan-scene__meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex: none;
+  gap: 5px;
+  max-width: 45%;
+  color: var(--color-text-muted);
+  font-size: .63rem;
+}
+.chapter-plan-scene__meta span { white-space: nowrap; }
+.chapter-plan-scene__head > button:last-child {
+  align-self: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  margin-right: 4px;
+}
+.chapter-plan-scene__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-panel) 45%, var(--color-bg));
+}
+.chapter-plan-scene__title-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px;
+  align-items: end;
+  gap: 8px;
+}
+.chapter-plan-scene__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 8px;
+}
+.chapter-plan-scene__body .chapter-plan-field > span {
+  font-size: .64rem;
+}
+.chapter-plan-scene__body input,
+.chapter-plan-scene__body select {
+  height: 30px;
+  font-size: .75rem;
+}
+.chapter-plan-scene__body textarea {
+  min-height: 54px;
+  font-size: .75rem;
+  line-height: 1.6;
+}
+
+/* ── 场景节拍 ─────────────────────────────────────────────── */
+.chapter-plan-beats { padding-top: 2px; }
+.chapter-plan-beats fieldset {
+  margin: 0;
+  padding: 6px 8px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-panel);
+}
+.chapter-plan-beats legend {
+  padding: 0 4px;
+  color: var(--color-text-secondary);
+  font-size: .7rem;
+  font-weight: 600;
+}
+.chapter-plan-beats input,
+.chapter-plan-beats select { height: 28px; }
+.chapter-plan-beats textarea { min-height: 48px; }
+
+/* ── 空状态 ───────────────────────────────────────────────── */
+.chapter-plan-empty {
+  height: 100%;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--color-text-secondary);
+  font-size: .8rem;
+  text-align: center;
+}
+/* ── 窄容器适配 ───────────────────────────────────────────── */
+@container (max-width: 640px) {
+  .chapter-plan-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .chapter-plan-toolbar__heading {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 10px;
+  }
+  .chapter-plan-toolbar__actions {
+    justify-content: flex-start;
+    gap: 4px;
+  }
+  .chapter-plan-toolbar__actions > button { padding-inline: 7px; }
+  .chapter-plan-more { align-self: start; }
+}
+@container (max-width: 520px) {
+  .chapter-plan-section__actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .chapter-plan-scene__title-row { grid-template-columns: 1fr; }
+}
+@container (max-width: 400px) {
+  .chapter-plan-scene__meta { display: none; }
+  .chapter-plan-chapter .chapter-plan-chapter__fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 细节：字段标签、原生搜索清除按钮 */
+.chapter-plan-field > label { margin-bottom: 0; }
+.chapter-plan-search__input::-webkit-search-cancel-button,
+.chapter-plan-search__input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* 阅读与输入舒适度 */
+.chapter-plan-section textarea {
+  font-size: .82rem;
+  line-height: 1.7;
+}
+.chapter-plan-scene__body textarea,
+.chapter-plan-beats textarea {
+  font-size: .76rem;
+  line-height: 1.6;
+}
+.chapter-plan-directory__heading { flex-wrap: wrap; row-gap: 1px; }
+
+.chapter-plan-body[data-pinned=true] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* Keep the narrow directory rules after the shared item typography so
+   long titles wrap instead of becoming an inaccessible ellipsis. */
+@container (max-width: 639px) {
+  .chapter-plan-directory .chapter-plan-item__title {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-overflow: clip;
+  }
+}

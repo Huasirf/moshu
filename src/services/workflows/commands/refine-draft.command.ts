@@ -2,7 +2,9 @@
 import { useProjectStore } from '../../../stores/project-store'
 import { getPromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
+import { loadBookStyle } from '../../prompts/book-style'
 import { ipc } from '../../ipc-client'
+import { openConfiguredProse, writePersonaProse } from '../../author-core-client'
 import i18n from '../../../i18n'
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'commands', ...opts })
@@ -42,9 +44,7 @@ export class RefineDraftCommand extends BaseWorkflowCommand<string> {
     if (!template) throw new Error(t('refineDraft.templateNotFound'))
 
     const mergedGuidance = this.params.mergedGuidance || project.novelConfig.globalGuidance || ''
-    const userPromptBlock = this.params.userRefinePrompt?.trim()
-      ? `★【用户额外修稿指导（绝对优先级）】★：\n${this.params.userRefinePrompt}`
-      : ''
+    const writingStyle = await loadBookStyle(project.novelConfig)
 
     const promptBuilder = new ChapterPromptBuilder(template)
       .withDraftContent(draft)
@@ -55,9 +55,10 @@ export class RefineDraftCommand extends BaseWorkflowCommand<string> {
       .withWordNumber(project.novelConfig.wordsPerChapter)
       // 模板正文引用 {{writing_style}} 但此前从未注入（一直残留字面占位符，
       // 文风只能靠 Canon 渲染间接带入；Canon 渲染去重后此处必须显式注入）
-      .withWritingStyle(project.novelConfig.writingStyle || '')
+      .withWritingStyle(writingStyle.text)
       .withRulebook(project.novelConfig.rulebook || '')
-      .withUserRefinePrompt(userPromptBlock)
+      .withUserRefinePrompt(this.params.userRefinePrompt?.trim() || '')
+      .withCanonContext('')
 
     // ==========================================
     // [Canon] 注入叙事一致性上下文（精修时绝不破坏既有事实）
@@ -95,7 +96,12 @@ export class RefineDraftCommand extends BaseWorkflowCommand<string> {
     }
 
     // 传入 context：用户取消时能中断正在进行的流
-    const refined = await this.callLLMWithBuilder(promptBuilder, callbacks, undefined, context)
+    const author = await openConfiguredProse(project.novelConfig.authorCore, project.path)
+    const refined = author
+      ? await writePersonaProse(author, promptBuilder.build(), promptBuilder.getSystemRole(), undefined, context, undefined, undefined,
+        { chapterNumber: this.params.chapterNumber, stage: 'revision' })
+      : await this.callLLMWithBuilder(promptBuilder, callbacks, undefined, context)
+    if (author) callbacks.appendText(refined)
     const cleanRefined = this.stripThinkingTags(refined)
 
     // ==========================================

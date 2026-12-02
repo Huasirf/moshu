@@ -266,12 +266,16 @@ export default function DraftEditor({ filePath, content }: Props) {
   const doReview = async () => {
     if (!currentProject || !meta) return
     try {
+      if (isDirty) await doSaveRef.current(currentBodyRef.current, true)
+      if (useProjectStore.getState().currentProject?.path !== currentProject.path) return
       const { useWorkflowStore } = await import('../../stores/workflow-store')
       const { createReviewOnlyWorkflow } = await import('../../services/workflows/chapter-workflow')
 
       const body = await readDraftBody(filePath)
+      if (useProjectStore.getState().currentProject?.path !== currentProject.path) return
 
       useWorkflowStore.getState().startWorkflow(createReviewOnlyWorkflow({
+        expectedProjectPath: currentProject.path,
         chapterNumber: meta.chapterNumber,
         chapterTitle: meta.chapterTitle ?? t('draftEditor.unknownTitle'),
         draftPath: filePath,

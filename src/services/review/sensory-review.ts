@@ -16,17 +16,14 @@ export const SENSORY_CATEGORY = {
   stack: '描写合理性·感官堆叠',
 } as const
 
-/** 感受名词的位置被这些名词占用时为硬错误 */
-const MISUSED_NOUNS = ['触手', '触须', '肢感', '视力感', '听力感', '嗅觉感', '味觉感']
-
-/** 同段出现这些词时，触手按「真触手生物」放行 */
-const TENTACLE_OWNER = /章鱼|腕足|触须类|触手类|怪物[^。]{0,8}触手|触手[^。]{0,8}(生物|怪物|肢体)/
+/** Rare formations worth checking in context. Concrete creatures and touch verbs are valid prose. */
+const MISUSED_NOUNS = ['肢感', '视力感', '听力感', '嗅觉感', '味觉感']
 
 /** 高危气味词 → 场景内可接受的来源词 */
 const HIGH_RISK_SMELL: Array<{ word: string; sources: string[] }> = [
   { word: '臭氧', sources: ['电弧', '放电', '高压', '电击', '电机', '变压器', '焊接', '短路', '雷击', '电晕'] },
   { word: '硫磺', sources: ['火山', '硫矿', '火药', '岩浆', '地热'] },
-  { word: '氨', sources: ['氨水', '化肥', '尿液', '制冷剂', '清洁剂'] },
+  { word: '氨味', sources: ['氨水', '化肥', '尿液', '制冷剂', '清洁剂'] },
   { word: '甲醛', sources: ['胶水', '板材', '防腐', '标本', '树脂'] },
   { word: '乙醚', sources: ['麻醉', '药瓶', '试剂', '实验室'] },
   { word: '麝香', sources: ['麝', '香料', '药材', '香囊'] },
@@ -41,13 +38,6 @@ const HIGH_RISK_SOUND: Array<{ word: string; sources: string[] }> = [
   { word: '次声波', sources: ['震源', '低频', '机械', '引擎', '共振'] },
   { word: '高频啸叫', sources: ['变压器', '电机', '扩音', '电容', '短路'] },
   { word: '等离子嗡鸣', sources: ['等离子', '电弧', '放电', '反应堆'] },
-]
-
-/** 无功能触感：删掉不影响情节的触觉小动作 */
-const NO_FUNCTION_TOUCH = [
-  /台面[^。]{0,6}(?:凉|冰|冷)/,
-  /指尖[^。]{0,6}划过[^。]{0,8}(?:桌面|台面|墙面)/,
-  /(?:灰尘|浮尘)[^。]{0,8}(?:光里|光束|阳光)[^。]{0,6}(?:飘|浮|悬)/,
 ]
 
 const SMELL_OPENING = /^(?:空气里|空气当中|鼻子里|鼻腔里|一股|那股|闻起来|气味|味道|香味|腥味|臭味|酸味)/
@@ -91,11 +81,9 @@ export function checkSensoryWordMisuse(chapterNumber: number, content: string): 
     for (const noun of MISUSED_NOUNS) {
       const index = paragraph.indexOf(noun)
       if (index === -1) continue
-      // 真写触手生物时放行；「触手」在真触手语境里是本体，不是顶替触感
-      if (noun === '触手' && TENTACLE_OWNER.test(paragraph)) continue
       add(
-        out, chapterNumber, SENSORY_CATEGORY.word, 'error',
-        `「${noun}」是名词，读者会误读成身体部位或触须；这里要写的是感受，应改为「触感」。`,
+        out, chapterNumber, SENSORY_CATEGORY.word, 'warning',
+        `核对「${noun}」在本书中的含义。若这里只写普通感受，可用更明确的表达。`,
         evidenceAround(paragraph, index, noun.length),
         `第 ${i + 1} 段`,
       )
@@ -117,12 +105,13 @@ export function checkSensorySource(chapterNumber: number, content: string): Revi
       for (const item of table) {
         const index = paragraph.indexOf(item.word)
         if (index === -1) continue
+        if (kind === '气味' && !/(?:闻|嗅|鼻|气味|味道|味儿|散发|味)/.test(evidenceAround(paragraph, index, item.word.length))) continue
         const hasSource = item.sources.some((source) => sourceWindow.includes(source))
           || EXPLICIT_SOURCE.test(paragraph)
         if (hasSource) continue
         add(
-          out, chapterNumber, SENSORY_CATEGORY.source, 'error',
-          `「${item.word}」${kind}在本场景找不到产生者，读者会追问「哪来的」；要么同段交代来源（如${item.sources.slice(0, 2).join('、')}），要么换成有来源的常见${kind}。`,
+          out, chapterNumber, SENSORY_CATEGORY.source, 'warning',
+          `附近段落未明确「${item.word}」${kind}的来源。若本书资料与前文也未交代，可补一笔可感知的来源。`,
           evidenceAround(paragraph, index, item.word.length),
           `第 ${i + 1} 段`,
         )
@@ -153,7 +142,7 @@ export function checkSensoryStacking(chapterNumber: number, content: string): Re
     if (count >= 4) {
       add(
         out, chapterNumber, SENSORY_CATEGORY.stack, 'warning',
-        `本段同时写了 ${count} 类感官，信息挤在一起；只留推动当下情节的那一种，其余删掉。`,
+        `本段写到 ${count} 类感官。可按视角人物此刻的注意力检查描写重心。`,
         paragraph.slice(0, 80),
         `第 ${i + 1} 段`,
       )
@@ -171,19 +160,6 @@ export function checkSensoryStacking(chapterNumber: number, content: string): Re
     }
   }
 
-  for (let i = 0; i < paragraphs.length; i++) {
-    for (const pattern of NO_FUNCTION_TOUCH) {
-      const match = paragraphs[i].match(pattern)
-      if (!match) continue
-      add(
-        out, chapterNumber, SENSORY_CATEGORY.stack, 'warning',
-        `「${match[0]}」是无功能触感，删掉不影响情节；环境描写只留有作用的那一笔。`,
-        evidenceAround(paragraphs[i], match.index || 0, match[0].length),
-        `第 ${i + 1} 段`,
-      )
-      break
-    }
-  }
   return out
 }
 
@@ -252,7 +228,7 @@ export function checkSceneEnvQuota(
       stage: 'rule-review',
       category: SCENE_ENV_CATEGORY,
       severity: 'warning',
-      message: '首场环境配额为 0，但本章开篇是环境描写句；应承接上一章结尾的动作/事件起笔。',
+      message: '本章以环境描写开篇，首场配额为 0。若章纲更适合先呈现环境，可调整该场配额。',
       evidence: (sentences[0] || '').slice(0, 40),
       locationHint: '开篇第 1 句',
     })

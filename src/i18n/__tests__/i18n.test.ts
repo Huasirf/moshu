@@ -22,6 +22,7 @@ import zhCNPages from '../locales/zh-CN/pages.json'
 import zhCNStores from '../locales/zh-CN/stores.json'
 import zhCNSettings from '../locales/zh-CN/settings.json'
 import zhCNCommands from '../locales/zh-CN/commands.json'
+import zhCNSidebar from '../locales/zh-CN/sidebar.json'
 
 import enCommon from '../locales/en/common.json'
 import enDialogs from '../locales/en/dialogs.json'
@@ -32,6 +33,7 @@ import enPages from '../locales/en/pages.json'
 import enStores from '../locales/en/stores.json'
 import enSettings from '../locales/en/settings.json'
 import enCommands from '../locales/en/commands.json'
+import enSidebar from '../locales/en/sidebar.json'
 
 import ruCommon from '../locales/ru/common.json'
 import ruDialogs from '../locales/ru/dialogs.json'
@@ -42,8 +44,9 @@ import ruPages from '../locales/ru/pages.json'
 import ruStores from '../locales/ru/stores.json'
 import ruSettings from '../locales/ru/settings.json'
 import ruCommands from '../locales/ru/commands.json'
+import ruSidebar from '../locales/ru/sidebar.json'
 
-const NAMESPACES = ['common', 'dialogs', 'editors', 'panels', 'layout', 'pages', 'stores', 'settings', 'commands'] as const
+const NAMESPACES = ['common', 'dialogs', 'editors', 'panels', 'layout', 'pages', 'stores', 'settings', 'commands', 'sidebar'] as const
 
 // en / ru 资源改为按需加载（P8-3），测试里显式预热，语言切换用例才有资源可用
 beforeAll(async () => {
@@ -60,6 +63,7 @@ const ZH_CN_FILES: Record<string, Record<string, unknown>> = {
   stores: zhCNStores,
   settings: zhCNSettings,
   commands: zhCNCommands,
+  sidebar: zhCNSidebar,
 }
 
 const EN_FILES: Record<string, Record<string, unknown>> = {
@@ -72,6 +76,7 @@ const EN_FILES: Record<string, Record<string, unknown>> = {
   stores: enStores,
   settings: enSettings,
   commands: enCommands,
+  sidebar: enSidebar,
 }
 
 const RU_FILES: Record<string, Record<string, unknown>> = {
@@ -84,6 +89,7 @@ const RU_FILES: Record<string, Record<string, unknown>> = {
   stores: ruStores,
   settings: ruSettings,
   commands: ruCommands,
+  sidebar: ruSidebar,
 }
 
 // Helper: recursively collect all leaf keys from a nested object

@@ -36,6 +36,7 @@ export default function SlashCommandMenu({ query, onSelect, onClose, position }:
 
   // 键盘导航
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.shiftKey || !results.length || !(e.target instanceof HTMLTextAreaElement)) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setSelectedIndex(i => Math.min(i + 1, results.length - 1))

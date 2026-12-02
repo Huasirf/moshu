@@ -4,6 +4,7 @@ export interface LLMGenerateOptions {
   temperature: number
   maxTokens: number
   responseFormat?: { type: string }
+  signal?: AbortSignal
   /** 已解析的思考档位；undefined = 不发送任何思考参数 */
   thinking?: ThinkingLevel
 }

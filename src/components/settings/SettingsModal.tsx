@@ -138,12 +138,15 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
           {/* 区域内容 */}
           <div className="flex-1 overflow-y-auto px-6 py-5">
             {section === 'language' && <LanguageSection />}
-            {section === 'llm' && <LLMSection purposes={['generation', 'refinement', 'summary']} purposeLabel={t('general.models')} />}
+            {section === 'llm' && <>
+              <AuthorModelSection />
+              <LLMSection purposes={['generation', 'refinement', 'summary']} purposeLabel={t('general.models')} />
+            </>}
             {section === 'embedding' && <LLMSection purposes={['embedding']} purposeLabel={t('general.embedding')} />}
             {section === 'image' && <LLMSection purposes={['image']} purposeLabel={t('general.image')} />}
             {section === 'proxy' && <ProxySection />}
             {section === 'editor' && <EditorSection />}
-            {section === 'prompts' && <PromptSettings />}
+            {section === 'prompts' && <PromptSettings scope="platform" />}
           </div>
         </main>
       </div>
@@ -152,6 +155,61 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
 }
 
 // ==================== Language Section ====================
+
+function AuthorModelSection() {
+  const { t } = useTranslation('sidebar')
+  const models = useLLMStore(s => s.models)
+  const [daily, setDaily] = useState<string | null>(null)
+  const [prose, setProse] = useState<string | null>(null)
+  const [ready, setReady] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (!ipc.isElectron) return
+    let live = true
+    void ipc.invoke('author-core:status').then(status => {
+      if (live) {
+        setDaily(status.modelId)
+        setProse(status.proseModelId ?? null)
+        setReady(true)
+      }
+    }, () => { if (live) setError(true) })
+    return () => { live = false }
+  }, [])
+  async function select(id: string, role: 'daily' | 'prose') {
+    setBusy(true)
+    setError(false)
+    try {
+      await ipc.invoke('author-core:set-model', id || null, role)
+      if (role === 'daily') setDaily(id || null)
+      else setProse(id || null)
+    } catch {
+      setError(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const textModels = models.filter(model => model.purposes.some(purpose => ['generation', 'refinement', 'summary'].includes(purpose)))
+  const options = (id: string | null) => <>
+    {id && !textModels.some(model => model.id === id) && <option value={id} disabled>{t('writingWorkspace.unavailableModel')}</option>}
+    {textModels.map(model => <option value={model.id} key={model.id}>{model.name} · {model.modelName}</option>)}
+  </>
+  return <section className="mb-5 space-y-2 rounded-xl border border-[var(--color-border)] p-4">
+    <label className="block text-sm font-semibold" htmlFor="author-model">{t('writingWorkspace.dailyModel')}</label>
+    <p className="text-xs text-[var(--color-text-muted)]">{t('writingWorkspace.modelDescription')}</p>
+    <NativeSelect id="author-model" value={daily ?? ''} disabled={busy || !ready} onChange={event => void select(event.target.value, 'daily')}>
+      <option value="">{t('writingWorkspace.noModel')}</option>
+      {options(daily)}
+    </NativeSelect>
+    <label className="mt-3 block text-sm font-semibold" htmlFor="author-prose-model">{t('writingWorkspace.proseModel')}</label>
+    <NativeSelect id="author-prose-model" value={prose ?? ''} disabled={busy || !ready} onChange={event => void select(event.target.value, 'prose')}>
+      <option value="">{t('writingWorkspace.useDailyModel')}</option>
+      {options(prose)}
+    </NativeSelect>
+    <p className="text-xs text-[var(--color-text-muted)]">{t('writingWorkspace.proseModelDescription')}</p>
+    {error && <p role="alert" className="text-xs text-[var(--color-text-muted)]">{t('writingWorkspace.modelSaveError')}</p>}
+  </section>
+}
 
 function LanguageSection() {
   const { t } = useTranslation('settings')

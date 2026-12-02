@@ -1,618 +1,573 @@
-﻿import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import i18n from '../i18n'
 import { useProjectStore } from './project-store'
-import { assertStoryProject } from '../services/agent/story-revision-service'
-import { ipc } from '../services/ipc-client'
-import { globalEventBus } from '../shared/event-bus'
+import { useEditorStore } from './editor-store'
 import { useLLMStore } from './llm-store'
+import { assertStoryProject } from '../services/agent/story-revision-service'
 import { buildAgentSystemPrompt } from '../services/agent/context-builder'
 import { runAgentLoop, type ToolCallInfo, type LLMMessage } from '../services/agent/agent-engine'
 import { registerBuiltinTools } from '../services/agent/tools'
 import { skillRegistry } from '../services/agent/skill-registry'
 import { parseSlashCommand, parseMentions, mentionsToToolCalls } from '../services/agent/intent-router'
-import { toolRegistry } from '../services/agent/tool-registry'
-import type { ToolArtifact } from '../services/agent/tool-registry'
-import i18n from '../i18n'
+import { toolRegistry, type AgentToolContext } from '../services/agent/tool-registry'
+import { parseDraftIdFromPath } from '../services/editor-persistence'
+import { threadStorage } from '../services/agent/thread-storage'
+import { useSelectionEdit } from '../services/selection-edit'
+import type { SavedThreads } from '../shared/author-thread-storage'
+import {
+  putThreadEvent, recoverInterruptedEvents, restoreThreadEvents,
+  type AgentEvent, type AgentThreadStatus, type LegacyAgentMessage,
+} from '../services/agent/thread-events'
 
-// ===== 类型定义 =====
-
-/** 对话模式：Planning（深度推理）/ Fast（快速执行） */
+export type { AgentEvent, AgentThreadStatus } from '../services/agent/thread-events'
 export type AgentMode = 'planning' | 'fast'
 
-/** 单条消息 */
-export interface AgentMessage {
-  id: string
-  role: 'user' | 'assistant' | 'system'
-  content: string
-  createdAt: number
-  /** 是否正在流式生成中 */
-  streaming?: boolean
-  /** Tool 调用信息（Agent 回复时） */
-  toolCalls?: ToolCallInfo[]
-  /** 产物列表（Agent 创建/修改的文件、触发的工作流等） */
-  artifacts?: ToolArtifact[]
-}
-
-/** 单个会话 */
 export interface AgentConversation {
   projectPath?: string
+  chapterNumber?: number
   id: string
-  /** 会话标题（取自第一条用户消息前 20 个字符） */
   title: string
-  messages: AgentMessage[]
+  events: AgentEvent[]
   createdAt: number
   updatedAt: number
-  /** 当前会话使用的模式 */
   mode: AgentMode
-  /** 当前会话使用的模型 ID（null 表示使用默认） */
   modelId: string | null
+  status?: AgentThreadStatus
 }
 
-// ===== Store 状态接口 =====
-
 interface AgentState {
-  showStoryHistory: boolean
-  setShowStoryHistory: (show: boolean) => void
-  /** 所有会话列表（最新的排在前面） */
   conversations: AgentConversation[]
-  /** 当前活跃会话 ID */
   activeConversationId: string | null
-  /** 是否显示历史面板 */
+  activeByProject: Record<string, string>
+  pendingApprovals: Record<string, number>
+  queuedByThread: Record<string, boolean>
   showHistory: boolean
-  /** 全局默认模式 */
+  showStoryHistory: boolean
   defaultMode: AgentMode
-  /** 当前是否正在生成（用于 UI 状态） */
   generating: boolean
-  /** 当前流式请求 ID（用于取消） */
-  activeRequestId: string | null
-  /** Tool 系统是否已初始化 */
   toolsInitialized: boolean
-
-  // ===== 计算属性（Getters） =====
-  /** 获取当前活跃会话 */
   getActiveConversation: () => AgentConversation | null
-
-  // ===== Actions =====
-  /** 初始化 Tool 系统 */
+  getComposerConversation: (chapter?: number | null) => AgentConversation | null
   initializeTools: () => void
-  /** 新建会话并激活 */
-  createConversation: () => AgentConversation
-  /** 激活指定会话 */
+  createConversation: (chapterNumber?: number) => AgentConversation
+  openChapterConversation: (chapterNumber: number) => AgentConversation
   selectConversation: (id: string) => void
-  /** 删除指定会话 */
   deleteConversation: (id: string) => void
-  /** 清空所有会话 */
   clearAll: () => void
-  /** 切换历史面板 */
   toggleHistory: () => void
-  /** 设置历史面板可见性 */
   setShowHistory: (show: boolean) => void
-  /** 设置当前会话模式 */
+  setShowStoryHistory: (show: boolean) => void
   setMode: (mode: AgentMode) => void
-  /** 设置当前会话使用的模型 */
   setModelId: (modelId: string | null) => void
-  /** 发送消息（触发 Agent ReAct 循环） */
-  sendMessage: (content: string) => Promise<void>
-  /** 取消当前生成 */
-  cancelGeneration: () => Promise<void>
-  /** 响应 Tool 确认（用于 ConfirmCard） */
+  sendMessage: (content: string, chapter?: number | null) => Promise<void>
+  cancelGeneration: (threadId?: string, queuedOnly?: boolean) => Promise<void>
   resolveToolConfirmation: (toolCallId: string, confirmed: boolean) => void
 }
 
-// ===== 工具函数 =====
-
-/** 生成唯一 ID */
-const genId = () => crypto.randomUUID()
-
-/** 从消息内容生成会话标题 */
-const generateTitle = (content: string): string => {
-  const cleaned = content.replace(/\s+/g, ' ').trim()
-  return cleaned.length > 24 ? cleaned.slice(0, 24) + '…' : cleaned
+interface QueuedTurn extends AgentToolContext {
+  threadId: string
+  projectPath?: string
+  id: string
+  content: string
+  modelId?: string
+  mode: AgentMode
 }
 
-/** 生成 /help 命令的帮助文本 */
-const generateHelpText = (): string => {
-  const toolCount = toolRegistry.listAll().length
-  const skillCount = skillRegistry.listAll().length
-  const t = (key: string) => i18n.t(key, { ns: 'panels' })
-  const lines: string[] = [
-    t('agent.helpTitle'),
-    '',
-    t('agent.availableCommands'),
-    '- ' + t('agent.cmdClear'),
-    '- ' + t('agent.cmdNew'),
-    '- ' + t('agent.cmdHelp'),
-    '- ' + t('agent.cmdStatus'),
-    '',
-    t('agent.mentions'),
-    t('agent.mentionsDesc'),
-    '',
-    t('agent.availableTools'),
-    'Current: **' + toolCount + '** tools, **' + skillCount + '** skills.',
-    '',
-    t('agent.skillCommands'),
-  ]
-  for (const s of skillRegistry.listAll()) {
-    lines.push('- `/' + s.metadata.name + '` — ' + s.metadata.description)
+const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'panels', ...options })
+const threadTitle = (chapter?: number) => chapter
+  ? t('agentThread.chapter', { chapter })
+  : t('agent.newConversation')
+const busy = (status?: AgentThreadStatus) => status === 'queued' || status === 'running' || status === 'waiting_approval'
+const bookKey = (projectPath?: string) => projectPath ?? ''
+const queue: QueuedTurn[] = []
+let allowPersist = false
+let active: { job: QueuedTurn; controller: AbortController } | undefined
+const confirmations = new Map<string, { threadId: string; resolve: (approved: boolean) => void }>()
+
+function patchThread(id: string, update: (thread: AgentConversation) => AgentConversation) {
+  useAgentStore.setState(state => ({
+    conversations: state.conversations.map(thread => thread.id === id ? update(thread) : thread),
+  }))
+}
+
+function setApprovalCount(threadId: string, count: number) {
+  useAgentStore.setState(state => {
+    const pendingApprovals = { ...state.pendingApprovals }
+    if (count) pendingApprovals[threadId] = count
+    else delete pendingApprovals[threadId]
+    return { pendingApprovals }
+  })
+}
+
+function selectPatch(state: AgentState, thread: AgentConversation | undefined, projectPath?: string) {
+  const activeByProject = { ...state.activeByProject }
+  if (thread) activeByProject[bookKey(projectPath)] = thread.id
+  else delete activeByProject[bookKey(projectPath)]
+  return { activeConversationId: thread?.id ?? null, activeByProject, showHistory: false }
+}
+
+function markStopped(job: QueuedTurn, message: string) {
+  const anotherActive = active?.job.threadId === job.threadId && !active.controller.signal.aborted
+  const stillQueued = queue.some(turn => turn.threadId === job.threadId)
+  patchThread(job.threadId, thread => {
+    const events = thread.events.flatMap(event => {
+      if (event.turnId !== job.id) return [event]
+      if (event.type === 'user') return [{ ...event, queued: false, cancelled: true }]
+      return recoverInterruptedEvents([event], message)
+    })
+    return {
+      ...thread,
+      status: anotherActive ? thread.status : stillQueued ? 'queued' : 'cancelled',
+      updatedAt: Date.now(),
+      events: putThreadEvent(events, { id: crypto.randomUUID(), turnId: job.id, type: 'error', content: message, createdAt: Date.now() }),
+    }
+  })
+}
+
+function setQueued(threadId: string, value: boolean) {
+  useAgentStore.setState(state => {
+    const queuedByThread = { ...state.queuedByThread }
+    if (value) queuedByThread[threadId] = true
+    else delete queuedByThread[threadId]
+    return { queuedByThread }
+  })
+}
+
+function stopTurns(matches: (turn: QueuedTurn) => boolean, reason: string, scope: 'all' | 'queued' | 'active' = 'all') {
+  if (scope !== 'active') {
+    for (const job of queue.filter(matches)) {
+      queue.splice(queue.indexOf(job), 1)
+      setQueued(job.threadId, false)
+      markStopped(job, reason)
+    }
   }
-  lines.push('', t('agent.helpFooter'))
-  return lines.join('\n')
+  if (scope !== 'queued' && active && !active.controller.signal.aborted && matches(active.job)) {
+    active.controller.abort()
+    markStopped(active.job, reason)
+    for (const [id, value] of confirmations) {
+      if (value.threadId !== active.job.threadId) continue
+      confirmations.delete(id)
+      value.resolve(false)
+    }
+    setApprovalCount(active.job.threadId, 0)
+  }
 }
 
-// ===== Tool 确认回调管理 =====
-/** 存储待确认的 Tool 回调 */
-const pendingConfirmations = new Map<string, {
-  resolve: (confirmed: boolean) => void
-}>()
+function makeHistory(events: AgentEvent[], turnId: string): LLMMessage[] {
+  const history: LLMMessage[] = []
+  let assistant: string[] = []
+  const flush = () => {
+    if (assistant.length) history.push({ role: 'assistant', content: JSON.stringify({ message: assistant.join('\n\n'), toolCall: null }) })
+    assistant = []
+  }
+  for (const event of events) {
+    if (event.turnId === turnId) break
+    if (event.type === 'user') {
+      if (!event.queued && !event.cancelled) {
+        flush()
+        history.push({ role: 'user', content: event.content })
+      }
+    } else if (event.type === 'assistant') {
+      assistant.push(event.content.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '').trim())
+    }
+  }
+  flush()
+  return history.slice(-16)
+}
 
-/** 当前活跃的 AbortController（用于取消 ReAct 循环） */
-let activeAbortController: AbortController | null = null
+function generateHelpText() {
+  return [
+    t('agent.helpTitle'), '', t('agent.availableCommands'),
+    ...['cmdClear', 'cmdNew', 'cmdHelp', 'cmdStatus'].map(key => '- ' + t('agent.' + key)),
+    '', t('agent.mentions'), t('agent.mentionsDesc'), '', t('agent.skillCommands'),
+    ...skillRegistry.listAll().map(skill => '- /' + skill.metadata.name + ' · ' + skill.metadata.description),
+    '', t('agent.helpFooter'),
+  ].join('\n')
+}
 
-// ===== Zustand Store =====
+function generateStructuredReply(messages: LLMMessage[], modelId: string, signal: AbortSignal): Promise<string> {
+  const llm = useLLMStore.getState()
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason)
+      return
+    }
+    let requestId: string | undefined
+    const onAbort = () => {
+      if (requestId) void llm.cancelGeneration(requestId).catch(() => {})
+      reject(signal.reason)
+    }
+    const cleanup = () => signal.removeEventListener('abort', onAbort)
+    signal.addEventListener('abort', onAbort, { once: true })
+    void llm.generateStream(messages, {
+      onDone: text => { cleanup(); resolve(text) },
+      onError: error => { cleanup(); reject(new Error(error)) },
+    }, modelId, {
+      maxTokens: Math.min(32768, llm.models.find(model => model.id === modelId)?.maxTokens || 4096),
+      thinking: false, responseFormat: { type: 'json_object' },
+    }).then(id => {
+      requestId = id
+      if (signal.aborted && requestId) void llm.cancelGeneration(requestId).catch(() => {})
+    }).catch(error => {
+      cleanup()
+      reject(error)
+    })
+  })
+}
 
-export const useAgentStore = create<AgentState>()(persist((set, get) => ({
-  showStoryHistory: false,
-  setShowStoryHistory: show => set({ showStoryHistory: show }),
+async function runTurn(job: QueuedTurn, controller: AbortController) {
+  const thread = useAgentStore.getState().conversations.find(item => item.id === job.threadId)
+  if (!thread) return
+  const signal = controller.signal
+  const assertContext = () => {
+    signal.throwIfAborted()
+    if (job.projectPath) assertStoryProject(job.projectPath)
+    else if (useProjectStore.getState().currentProject || useProjectStore.getState().loading) {
+      throw new Error(t('agentThread.projectSwitch'))
+    }
+  }
+  const identity = () => ({ id: crypto.randomUUID(), turnId: job.id, createdAt: Date.now() })
+  const emit = (event: AgentEvent) => {
+    if (!signal.aborted) patchThread(job.threadId, item => ({
+      ...item, events: putThreadEvent(item.events, event),
+    }))
+  }
+  const updateStatus = (status: AgentThreadStatus) => {
+    if (!signal.aborted) patchThread(job.threadId, item => ({
+      ...item, status, updatedAt: busy(status) ? item.updatedAt : Date.now(),
+    }))
+  }
+  const emitTool = (toolCall: ToolCallInfo) => emit({
+    ...identity(), id: toolCall.id, type: toolCall.status === 'waiting_confirm' ? 'approval' : 'tool',
+    // The engine mutates its instance as execution progresses. Store snapshots instead.
+    toolCall: { ...toolCall },
+  })
+  const fail = (content: string) => {
+    emit({ ...identity(), type: 'error', content })
+    updateStatus('failed')
+  }
+
+  try {
+    assertContext()
+    const modelId = job.modelId ?? useLLMStore.getState().defaultModelId
+    if (!modelId) return fail(t('agent.needModel'))
+    let input = job.content
+    const { command, args } = parseSlashCommand(input)
+    if (command?.source === 'skill' && command.skill) {
+      const skillContent = command.skill.content.replace(/\$\{args\}|\$1/g, () => args)
+      input = '[用户使用了 Skill: ' + (command.skill.metadata.displayName ?? command.name) + ']\n\n用户输入: ' + args + '\n\n' + skillContent
+    }
+    const context = {
+      chapterNumber: job.chapterNumber, draftId: job.draftId, selectionId: job.selectionId, lockEditor: true, modelId, signal,
+    }
+    const references: string[] = []
+    for (const call of mentionsToToolCalls(parseMentions(job.content), job.chapterNumber, job.content, job.draftId)) {
+      assertContext()
+      const tool = toolRegistry.get(call.toolName)
+      if (!tool?.isReadOnly || tool.requiresConfirmation) continue
+      const toolCall: ToolCallInfo = {
+        id: crypto.randomUUID(), toolName: tool.name, displayName: tool.userFacingName, source: tool.source,
+        arguments: call.args, status: 'running',
+      }
+      emitTool(toolCall)
+      try {
+        const result = await tool.execute(call.args, context)
+        assertContext()
+        const excerpt = result.content.slice(0, tool.maxResultChars ?? 6000)
+        emitTool({ ...toolCall, status: result.success ? 'completed' : 'failed', result: excerpt, error: result.error })
+        if (result.success && excerpt) references.push('[' + (tool.userFacingName ?? tool.name) + ']\n' + excerpt)
+      } catch {
+        assertContext()
+        emitTool({ ...toolCall, status: 'failed', error: t('agentThread.referenceError') })
+      }
+    }
+    if (references.length) input += '\n\n---\n' + t('agent.contextReference') + '\n\n' + references.join('\n\n')
+
+    await runAgentLoop(
+      buildAgentSystemPrompt(job.mode, job.content, context),
+      makeHistory(thread.events, job.id),
+      input,
+      modelId,
+      (messages, id) => generateStructuredReply(messages, id, signal),
+      {
+        onTextChunk: content => emit({ ...identity(), type: 'assistant', content }),
+        onToolCallStart: emitTool,
+        onToolCallComplete: emitTool,
+        onToolArtifacts: artifacts => {
+          for (const artifact of artifacts) emit({ ...identity(), type: 'artifact', artifact })
+        },
+        onToolCallConfirmRequired: toolCall => new Promise(resolve => {
+          confirmations.set(toolCall.id, { threadId: job.threadId, resolve })
+          setApprovalCount(job.threadId, 1)
+          updateStatus('waiting_approval')
+        }),
+        onDone: (_text, toolCalls) => updateStatus(toolCalls.length > 0 && toolCalls.every(call => call.status === 'failed') ? 'failed' : 'done'),
+        onError: error => fail(t('agent.generationFailed', { error })),
+      },
+      signal, assertContext, true, context,
+    )
+  } catch (error) {
+    if (!signal.aborted) fail(t('agent.generationError', { error: String(error) }))
+  }
+}
+
+async function runQueue() {
+  if (active) return
+  const job = queue.shift()
+  if (!job) return
+  const controller = new AbortController()
+  active = { job, controller }
+  useAgentStore.setState({ generating: true })
+  setQueued(job.threadId, false)
+  patchThread(job.threadId, thread => {
+    const userEvent = thread.events.find(event => event.id === job.id && event.type === 'user')
+    return {
+      ...thread, status: 'running',
+      events: userEvent?.type === 'user'
+        ? putThreadEvent(thread.events, { ...userEvent, queued: false })
+        : thread.events,
+    }
+  })
+  try {
+    await runTurn(job, controller)
+  } finally {
+    active = undefined
+    if (queue.length) void runQueue()
+    else useAgentStore.setState({ generating: false })
+  }
+}
+
+type PersistedConversation = Omit<AgentConversation, 'events'> & { events?: AgentEvent[]; messages?: LegacyAgentMessage[] }
+type SavedAgentState = {
+  conversations?: PersistedConversation[]
+  activeConversationId?: string | null
+  activeByProject?: Record<string, string>
+  defaultMode?: AgentMode
+}
+
+function restoreState(savedValue: unknown, state: AgentState): AgentState {
+  const saved = savedValue as SavedAgentState | undefined
+  if (!saved) return state
+  const reason = t('agentThread.pendingRunsStopped')
+  const restoredConversations = (saved.conversations ?? []).map(({ messages, events, ...thread }): AgentConversation => {
+    const restored = recoverInterruptedEvents(events ?? restoreThreadEvents(messages ?? []), reason)
+    if (!busy(thread.status) && !events?.some(event => event.type === 'user' && event.queued)) {
+      return { ...thread, events: restored }
+    }
+    return {
+      ...thread,
+      status: 'cancelled',
+      events: [...restored, {
+        id: crypto.randomUUID(), turnId: restored.at(-1)?.turnId ?? thread.id,
+        type: 'error', content: reason, createdAt: thread.updatedAt,
+      }],
+    }
+  })
+  const currentIds = new Set(state.conversations.map(thread => thread.id))
+  const conversations = [...state.conversations, ...restoredConversations.filter(thread => !currentIds.has(thread.id))]
+  const activeByProject = { ...saved.activeByProject, ...state.activeByProject }
+  const previous = restoredConversations.find(thread => thread.id === saved.activeConversationId)
+  if (previous) activeByProject[bookKey(previous.projectPath)] ??= previous.id
+  return {
+    ...state, conversations, activeByProject, defaultMode: saved.defaultMode ?? state.defaultMode,
+    activeConversationId: activeByProject[bookKey(useProjectStore.getState().currentProject?.path)] ?? null,
+  }
+}
+
+export const useAgentStore = create<AgentState>()(persist<AgentState, [], [], SavedThreads>((set, get) => ({
   conversations: [],
   activeConversationId: null,
+  activeByProject: {},
+  pendingApprovals: {},
+  queuedByThread: {},
   showHistory: false,
+  showStoryHistory: false,
   defaultMode: 'planning',
   generating: false,
-  activeRequestId: null,
   toolsInitialized: false,
 
   getActiveConversation: () => {
-    const { conversations, activeConversationId } = get()
     const path = useProjectStore.getState().currentProject?.path
-    return conversations.find(c => c.id === activeConversationId && c.projectPath === path) ?? null
+    const { activeConversationId, activeByProject, conversations } = get()
+    return conversations.find(thread => thread.id === activeConversationId && thread.projectPath === path)
+      ?? conversations.find(thread => thread.id === activeByProject[bookKey(path)] && thread.projectPath === path)
+      ?? null
   },
-
+  getComposerConversation: chapter => {
+    if (chapter === undefined) return get().getActiveConversation()
+    const path = useProjectStore.getState().currentProject?.path
+    const activeThread = get().getActiveConversation()
+    if (activeThread && activeThread.chapterNumber === (chapter ?? undefined)) return activeThread
+    return get().conversations.find(thread => thread.projectPath === path && thread.chapterNumber === (chapter ?? undefined)) ?? null
+  },
   initializeTools: () => {
     if (get().toolsInitialized) return
     registerBuiltinTools()
-    // 加载 Skill（内置 + 用户 + 项目级）
-    skillRegistry.loadAll().catch(e => console.warn('[Agent] Skill 加载失败:', e))
-    set({ toolsInitialized: true })
+    const loadSkills = () => void skillRegistry.loadAll().catch(error => console.warn('[Agent] Skill:', error))
+    useProjectStore.subscribe((next, previous) => {
+      const path = next.currentProject?.path
+      if ((next.loading && !previous.loading) || path !== previous.currentProject?.path) {
+        stopTurns(() => true, t('agentThread.projectSwitch'))
+      }
+      if (path !== previous.currentProject?.path) {
+        set({ activeConversationId: get().activeByProject[bookKey(path)] ?? null, showHistory: false, showStoryHistory: false })
+        loadSkills()
+      }
+    })
+    loadSkills()
+    set({ toolsInitialized: true, activeConversationId: get().getActiveConversation()?.id ?? null })
   },
-
-  createConversation: () => {
-    // 确保 Tool 已初始化
+  createConversation: chapterNumber => {
     get().initializeTools()
-
-    const llmStore = useLLMStore.getState()
-    const newConv: AgentConversation = {
-      projectPath: useProjectStore.getState().currentProject?.path,
-      id: genId(),
-      title: i18n.t('agent.newConversation', { ns: 'panels' }),
-      messages: [],
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      mode: get().defaultMode,
-      modelId: llmStore.defaultModelId,
+    const projectPath = useProjectStore.getState().currentProject?.path
+    const timestamp = Date.now()
+    const thread: AgentConversation = {
+      id: crypto.randomUUID(), projectPath, chapterNumber, title: threadTitle(chapterNumber), events: [],
+      createdAt: timestamp, updatedAt: timestamp, mode: get().defaultMode, modelId: null,
     }
     set(state => ({
-      conversations: [newConv, ...state.conversations],
-      activeConversationId: newConv.id,
-      showHistory: false,
+      conversations: [thread, ...state.conversations], ...selectPatch(state, thread, projectPath),
     }))
-    return newConv
+    return thread
   },
-
-  selectConversation: (id) => {
-    set({ activeConversationId: id, showHistory: false })
+  openChapterConversation: chapterNumber => {
+    const thread = get().getComposerConversation(chapterNumber)
+    if (!thread) return get().createConversation(chapterNumber)
+    get().selectConversation(thread.id)
+    return thread
   },
-
-  deleteConversation: (id) => {
+  selectConversation: id => {
+    const path = useProjectStore.getState().currentProject?.path
+    const thread = get().conversations.find(item => item.id === id && item.projectPath === path)
+    if (thread) set(state => selectPatch(state, thread, path))
+  },
+  deleteConversation: id => {
+    const path = useProjectStore.getState().currentProject?.path
+    const target = get().conversations.find(item => item.id === id && item.projectPath === path)
+    if (!target || busy(target.status)) return
     set(state => {
-      const filtered = state.conversations.filter(c => c.id !== id)
-      // 如果删除的是当前会话，激活下一条或 null
-      const nextId = state.activeConversationId === id
-        ? (filtered[0]?.id ?? null)
-        : state.activeConversationId
-      return { conversations: filtered, activeConversationId: nextId }
+      const conversations = state.conversations.filter(item => item.id !== id)
+      return {
+        conversations,
+        ...(state.activeConversationId === id
+          ? selectPatch(state, conversations.find(item => item.projectPath === path), path)
+          : {}),
+      }
     })
   },
-
   clearAll: () => {
-    set({ conversations: [], activeConversationId: null })
+    const path = useProjectStore.getState().currentProject?.path
+    stopTurns(job => job.projectPath === path, t('agent.generationStopped'))
+    set(state => ({
+      conversations: state.conversations.filter(item => item.projectPath !== path),
+      ...selectPatch(state, undefined, path),
+    }))
   },
-
-  toggleHistory: () => {
-    set(state => ({ showHistory: !state.showHistory }))
+  toggleHistory: () => set(state => ({ showHistory: !state.showHistory })),
+  setShowHistory: showHistory => set({ showHistory }),
+  setShowStoryHistory: showStoryHistory => set({ showStoryHistory }),
+  setMode: mode => {
+    const thread = get().getActiveConversation()
+    set({ defaultMode: mode })
+    if (thread) patchThread(thread.id, item => ({ ...item, mode }))
   },
-
-  setShowHistory: (show) => {
-    set({ showHistory: show })
+  setModelId: modelId => {
+    const thread = get().getActiveConversation() ?? get().createConversation()
+    patchThread(thread.id, item => ({ ...item, modelId }))
   },
-
-  setMode: (mode) => {
-    const conv = get().getActiveConversation()
-    if (!conv) {
-      set({ defaultMode: mode })
+  sendMessage: async (content, chapter) => {
+    const project = useProjectStore.getState()
+    const clean = content.trim()
+    if (!clean || project.loading) return
+    get().initializeTools()
+    const { command } = parseSlashCommand(clean)
+    if (command?.name === 'new' && command.source === 'builtin_command') {
+      get().createConversation(chapter ?? undefined)
       return
     }
-    set(state => ({
-      defaultMode: mode,
-      conversations: state.conversations.map(c =>
-        c.id === conv.id ? { ...c, mode } : c
-      ),
-    }))
-  },
-
-  setModelId: (modelId) => {
-    const conv = get().getActiveConversation()
-    if (!conv) return
-    set(state => ({
-      conversations: state.conversations.map(c =>
-        c.id === conv.id ? { ...c, modelId } : c
-      ),
-    }))
-  },
-
-  sendMessage: async (content) => {
-    if (!content.trim() || get().generating) return
-
-    // 确保 Tool 已初始化
-    get().initializeTools()
-
-    // ===== P0-4: / 命令拦截 =====
-    const trimmedContent = content.trim()
-    if (trimmedContent.startsWith('/')) {
-      const { command, args } = parseSlashCommand(trimmedContent)
-      if (command) {
-        switch (command.name) {
-          case 'clear': {
-            const activeConv = get().getActiveConversation()
-            if (activeConv) {
-              set(state => ({
-                conversations: state.conversations.map(c =>
-                  c.id === activeConv.id ? { ...c, messages: [] } : c
-                ),
-              }))
-            }
-            return
-          }
-          case 'new':
-            get().createConversation()
-            return
-          case 'help': {
-            // 构造帮助信息作为系统消息
-            const helpConv = get().getActiveConversation() ?? get().createConversation()
-            const helpMsg: AgentMessage = {
-              id: genId(), role: 'assistant', content: generateHelpText(), createdAt: Date.now(),
-            }
-            set(state => ({
-              conversations: state.conversations.map(c =>
-                c.id === helpConv.id ? { ...c, messages: [...c.messages, helpMsg] } : c
-              ),
-            }))
-            return
-          }
-          case 'status': {
-            // /status → 直接将 read_project_state 的结果展示
-            // 不拦截，作为普通消息让 Agent 处理（它会调用 read_project_state）
-            break
-          }
-          default:
-            // Skill 命令：把 Skill 内容注入到用户消息中
-            if (command.source === 'skill' && command.skill) {
-              let skillContent = command.skill.content
-              if (args) {
-                skillContent = skillContent.replace(/\$\{args\}/g, args).replace(/\$1/g, args)
-              }
-              // 改写 content：用户意图 + Skill 指令拼接
-              content = `[用户使用了 Skill: ${command.skill.metadata.displayName ?? command.name}]\n\n用户输入: ${args || '(无额外参数)'}\n\n---\n\n${skillContent}`
-            }
-            break
-        }
-      }
-    }
-
-    // 确保有活跃会话（无则创建）
-    let conv = get().getActiveConversation()
-    if (!conv) {
-      conv = get().createConversation()
-    }
-    const convId = conv.id
-    const projectPath = conv.projectPath
-    const assertContext = () => {
-      if (projectPath) assertStoryProject(projectPath)
-      else if (useProjectStore.getState().currentProject) throw new Error('项目已切换，请在当前项目开启新对话。')
-    }
-
-    // 构建用户消息
-    const userMsg: AgentMessage = {
-      id: genId(),
-      role: 'user',
-      content: content.trim(),
-      createdAt: Date.now(),
-    }
-
-    // 构建占位助手消息（ReAct 循环中实时更新）
-    const assistantMsg: AgentMessage = {
-      id: genId(),
-      role: 'assistant',
-      content: '',
-      createdAt: Date.now(),
-      streaming: true,
-      toolCalls: [],
-      artifacts: [],
-    }
-
-    // 更新会话标题（取第一条用户消息）
-    const isFirstMsg = conv.messages.length === 0
-    const newTitle = isFirstMsg ? generateTitle(content) : conv.title
-
-    // 把用户消息 + 空助手消息写入会话
-    set(state => ({
-      generating: true,
-      conversations: state.conversations.map(c =>
-        c.id === convId
-          ? {
-              ...c,
-              title: newTitle,
-              messages: [...c.messages, userMsg, assistantMsg],
-              updatedAt: Date.now(),
-            }
-          : c
-      ),
-    }))
-
-    // 辅助函数：更新助手消息
-    const updateAssistantMsg = (updater: (msg: AgentMessage) => AgentMessage) => {
-      set(state => ({
-        conversations: state.conversations.map(c =>
-          c.id === convId
-            ? {
-                ...c,
-                messages: c.messages.map(m =>
-                  m.id === assistantMsg.id ? updater(m) : m
-                ),
-              }
-            : c
-        ),
-      }))
-    }
-
-    // 流式 chunk 批量落盘：逐 token set() 会让订阅会话的整棵组件树
-    // 按 token 级重渲染（长回复时明显掉帧）。攒 80ms 再一次性追加，
-    // 与工作流面板已有的 120ms 节流同一思路
-    let pendingChunk = ''
-    let chunkFlushTimer: ReturnType<typeof setTimeout> | null = null
-    const flushPendingChunk = () => {
-      chunkFlushTimer = null
-      if (!pendingChunk) return
-      const buffered = pendingChunk
-      pendingChunk = ''
-      updateAssistantMsg(m => ({ ...m, content: m.content + buffered }))
-    }
-    // 终态（完成/报错/异常)前必须清掉缓冲：终态会整体覆写 content，
-    // 迟到的 flush 定时器不能再把残余片段追加到定稿文本后面
-    const discardPendingChunk = () => {
-      if (chunkFlushTimer) { clearTimeout(chunkFlushTimer); chunkFlushTimer = null }
-      pendingChunk = ''
-    }
-
-    try {
-      const llmStore = useLLMStore.getState()
-      const currentConv = get().conversations.find(c => c.id === convId)!
-      const modelId = currentConv.modelId ?? llmStore.defaultModelId ?? undefined
-
-      if (!modelId) {
-        updateAssistantMsg(m => ({
-          ...m, content: i18n.t('agent.needModel', { ns: 'panels' }), streaming: false,
-        }))
-        set({ generating: false })
+    const thread = get().getComposerConversation(chapter) ?? get().createConversation(chapter ?? undefined)
+    if (get().queuedByThread[thread.id]) return
+    get().selectConversation(thread.id)
+    if (command?.source === 'builtin_command') {
+      if (command.name === 'clear') {
+        if (busy(thread.status)) return
+        patchThread(thread.id, item => ({ ...item, events: [], status: undefined }))
         return
       }
-
-      // ===== P1-5: @ 提及预取 =====
-      let enrichedUserMessage = content.trim()
-      const mentions = parseMentions(enrichedUserMessage)
-      if (mentions.length > 0) {
-        const prefetchCalls = mentionsToToolCalls(mentions)
-        const prefetchResults: string[] = []
-        for (const call of prefetchCalls) {
-          const tool = toolRegistry.get(call.toolName)
-          if (tool) {
-            try {
-              const result = await tool.execute(call.args)
-              if (result.success && result.content) {
-                prefetchResults.push(`[预加载上下文 @${call.toolName}]\n${result.content}`)
-              }
-            } catch {
-              // 预取失败不阻塞主流程
-            }
-          }
-        }
-        if (prefetchResults.length > 0) {
-          enrichedUserMessage = `${enrichedUserMessage}\n\n---\n${i18n.t('agent.contextReference', { ns: 'panels' })}\n\n${prefetchResults.join('\n\n---\n\n')}`
-        }
+      if (command.name === 'help') {
+        const id = crypto.randomUUID()
+        const createdAt = Date.now()
+        patchThread(thread.id, item => ({
+          ...item, updatedAt: createdAt,
+          events: [...item.events, { id, turnId: id, type: 'user', content: clean, createdAt },
+            { id: crypto.randomUUID(), turnId: id, type: 'assistant', content: generateHelpText(), createdAt }],
+        }))
+        return
       }
-
-      // 构建系统提示词（包含项目上下文 + Tool 列表 + 技能路由）
-      const systemPrompt = buildAgentSystemPrompt(currentConv.mode, content)
-
-      // 构造历史消息（取最近 16 条非流式消息）
-      const historyMessages: LLMMessage[] = currentConv.messages
-        .filter(m => !m.streaming && m.role !== 'system' && m.id !== userMsg.id)
-        .slice(-16)
-        .map(m => ({ role: m.role as 'user' | 'assistant', content: m.role === 'assistant' ? JSON.stringify({ message: m.content.replace(/^[\s\S]*<\/think>/i, '').replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '').trim(), toolCall: null }) : m.content }))
-
-      // LLM 生成函数（封装为非流式调用，Agent 专用参数）
-      const generateFn = async (messages: LLMMessage[], mid: string): Promise<string> => {
-        const request = {
-          modelId: mid,
-          messages: messages.map(m => ({ role: m.role, content: m.content })),
-          maxTokens: Math.min(32768, llmStore.models.find(m => m.id === mid)?.maxTokens || 4096),
-          temperature: 0.7,    // 创作场景适度随机
-          thinking: false,
-          responseFormat: { type: 'json_object' as const },
-        }
-        const response = await (window as unknown as { moshuAPI: { invoke: (ch: string, ...args: unknown[]) => Promise<unknown> } }).moshuAPI.invoke('llm:generate', request)
-        const res = response as { success: boolean; content: string; error?: string }
-        if (!res.success) {
-          throw new Error(res.error ?? 'LLM 生成失败')
-        }
-        return res.content
-      }
-
-      // AbortController 用于取消（P1-7: 提升到模块级变量以便 cancelGeneration 访问）
-      const abortController = new AbortController()
-      activeAbortController = abortController
-      set({ activeRequestId: assistantMsg.id })
-
-      // 启动 ReAct 循环（使用预取增强后的用户消息）
-      await runAgentLoop(
-        systemPrompt,
-        historyMessages,
-        enrichedUserMessage,
-        modelId,
-        generateFn,
-        {
-          onTextChunk: (chunk) => {
-            // 清理所有形式的 tool_call/tool_result 标签（完整对 + 孤立片段）
-            const cleaned = chunk
-              .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
-              .replace(/<\/?tool_call>/g, '')
-              .replace(/<\/?tool_result[^>]*>/g, '')
-              .trim()
-            if (!cleaned) return
-            pendingChunk += cleaned
-            if (!chunkFlushTimer) chunkFlushTimer = setTimeout(flushPendingChunk, 80)
-          },
-          onToolCallStart: (toolCall) => {
-            updateAssistantMsg(m => ({
-              ...m,
-              toolCalls: [...(m.toolCalls ?? []).filter(tc => tc.id !== toolCall.id), toolCall],
-            }))
-          },
-          onToolCallComplete: (toolCall) => {
-            updateAssistantMsg(m => ({
-              ...m,
-              toolCalls: [...(m.toolCalls ?? []).filter(tc => tc.id !== toolCall.id), toolCall],
-            }))
-          },
-          onToolCallConfirmRequired: (toolCall) => {
-            // 更新 UI 显示确认状态
-            updateAssistantMsg(m => ({
-              ...m,
-              toolCalls: (m.toolCalls ?? []).map(tc =>
-                tc.id === toolCall.id ? { ...tc, status: 'waiting_confirm' as const } : tc
-              ),
-            }))
-
-            // 返回 Promise，等待用户通过 resolveToolConfirmation 响应
-            return new Promise<boolean>((resolve) => {
-              pendingConfirmations.set(toolCall.id, { resolve })
-            })
-          },
-          onDone: (fullText, toolCalls, artifacts) => {
-            discardPendingChunk()
-            if (abortController.signal.aborted) return
-            // 最终文本全量清洗，去除所有形式的 tool_call / tool_result 标签
-            const cleanedText = fullText
-              .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
-              .replace(/<tool_result[\s\S]*?<\/tool_result>/g, '')
-              .replace(/<\/?tool_call>/g, '')
-              .replace(/<\/?tool_result[^>]*>/g, '')
-              .replace(/\n{3,}/g, '\n\n')
-              .trim()
-            updateAssistantMsg(m => ({
-              ...m,
-              content: cleanedText,
-              streaming: false,
-              toolCalls,
-              artifacts: artifacts.length > 0 ? artifacts : undefined,
-            }))
-            set(state => ({
-              generating: false,
-              activeRequestId: null,
-              conversations: state.conversations.map(c =>
-                c.id === convId ? { ...c, updatedAt: Date.now() } : c
-              ),
-            }))
-          },
-          onError: (error) => {
-            discardPendingChunk()
-            if (abortController.signal.aborted) return
-            updateAssistantMsg(m => ({
-              ...m,
-              content: [m.content, i18n.t('agent.generationFailed', { ns: 'panels', error })].filter(Boolean).join('\n\n'),
-              streaming: false,
-            }))
-            set({ generating: false, activeRequestId: null })
-          },
-        },
-        abortController.signal,
-        assertContext,
-        true,
-      )
-      // 循环正常返回（含用户中止）：把缓冲里最后一段刷出去，避免结尾丢字
-      flushPendingChunk()
-    } catch (error) {
-      discardPendingChunk()
-      updateAssistantMsg(m => ({
-        ...m,
-        content: i18n.t('agent.generationError', { ns: 'panels', error: String(error) }),
-        streaming: false,
-      }))
-      set({ generating: false, activeRequestId: null })
     }
-  },
-
-  cancelGeneration: async () => {
-    const { activeRequestId } = get()
-
-    // P1-7: 触发 AbortSignal，使 ReAct 循环真正中止
-    if (activeAbortController) {
-      activeAbortController.abort()
-      activeAbortController = null
-    }
-
-    if (activeRequestId) {
-      await useLLMStore.getState().cancelGeneration(activeRequestId)
-    }
-
-    // P1-8: 清理所有等待确认的 Promise，防止内存泄漏
-    for (const [, pending] of pendingConfirmations) {
-      pending.resolve(false) // 取消时默认拒绝
-    }
-    pendingConfirmations.clear()
-
-    // 找到正在 streaming 的消息，关闭其状态
-    set(state => ({
-      generating: false,
-      activeRequestId: null,
-      conversations: state.conversations.map(c => ({
-        ...c,
-        messages: c.messages.map(m =>
-          m.streaming ? { ...m, streaming: false, content: m.content + '\n\n_' + i18n.t('agent.generationStopped', { ns: 'panels' }) + '_' } : m
-        ),
-      })),
+    const editor = useEditorStore.getState()
+    const tab = editor.tabs.find(tab => tab.id === editor.activeTabId && tab.type === 'chapter')
+    const openChapter = tab?.chapterNumber
+    const chapterNumber = thread.chapterNumber ?? openChapter
+    const draftId = tab?.filePath && (thread.chapterNumber === undefined || openChapter === thread.chapterNumber)
+      ? parseDraftIdFromPath(tab.filePath) ?? undefined
+      : undefined
+    const selection = useSelectionEdit.getState().task
+    const selectionId = selection && selection.projectPath === project.currentProject?.path ? selection.id : undefined
+    const id = crypto.randomUUID()
+    const createdAt = Date.now()
+    const title = clean.replace(/\s+/g, ' ')
+    patchThread(thread.id, item => ({
+      ...item, status: busy(item.status) ? item.status : 'queued',
+      title: item.events.length === 0 && item.chapterNumber === undefined && !command
+        ? (title.length > 34 ? title.slice(0, 34) + '…' : title)
+        : item.title,
+      updatedAt: createdAt,
+      events: [...item.events, { id, turnId: id, type: 'user', content: clean, createdAt, queued: true }],
     }))
+    queue.push({
+      threadId: thread.id, projectPath: thread.projectPath, id, content: clean, chapterNumber, draftId, selectionId,
+      modelId: thread.modelId ?? useLLMStore.getState().defaultModelId ?? undefined, mode: thread.mode,
+    })
+    setQueued(thread.id, true)
+    void runQueue()
   },
-
-  resolveToolConfirmation: (toolCallId, confirmed) => {
-    const pending = pendingConfirmations.get(toolCallId)
-    if (pending) {
-      pending.resolve(confirmed)
-      pendingConfirmations.delete(toolCallId)
-    }
+  cancelGeneration: async (threadId, queuedOnly = false) => {
+    const id = threadId ?? get().getActiveConversation()?.id
+    const stopActive = !queuedOnly && !!active && active.job.threadId === id && !active.controller.signal.aborted
+    if (id) stopTurns(job => job.threadId === id, t('agent.generationStopped'), stopActive ? 'active' : 'queued')
+  },
+  resolveToolConfirmation: (toolCallId, approved) => {
+    const pending = confirmations.get(toolCallId)
+    if (!pending || active?.controller.signal.aborted || pending.threadId !== get().getActiveConversation()?.id) return
+    confirmations.delete(toolCallId)
+    setApprovalCount(pending.threadId, 0)
+    patchThread(pending.threadId, thread => ({ ...thread, status: 'running' }))
+    pending.resolve(approved)
   },
 }), {
   name: 'moshu-author-conversations-v1',
-  storage: createJSONStorage(() => ({
-    getItem: () => ipc.invoke('agent:state-read'),
-    setItem: async (_name, value) => {
-      try { await ipc.invoke('agent:state-write', value) }
-      catch { globalEventBus.emit('SYSTEM_NOTICE', { level: 'warn', message: '对话记录未能保存到本机；作品内容与剧情调整记录独立保存。' }) }
+  storage: {
+    ...threadStorage,
+    setItem: (name, value) => {
+      if (allowPersist) return threadStorage.setItem(name, value)
     },
-    removeItem: async () => { await ipc.invoke('agent:state-write', JSON.stringify({ state: { conversations: [], activeConversationId: null }, version: 0 })) },
-  })),
+  },
+  onRehydrateStorage: () => {
+    allowPersist = false
+    return (_state, error) => {
+      if (error) return
+      allowPersist = true
+      // Persist recovered statuses only after loaded data has been merged into the store.
+      queueMicrotask(() => useAgentStore.setState(state => state))
+    }
+  },
   partialize: state => ({
-    conversations: state.conversations.map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, streaming: false, toolCalls: m.toolCalls?.map(tc => ['pending', 'running', 'waiting_confirm'].includes(tc.status) ? { ...tc, status: 'failed' as const, error: '应用重开，未完成的操作已停止。' } : tc) })) })),
+    conversations: state.conversations,
     activeConversationId: state.activeConversationId,
+    activeByProject: state.activeByProject,
     defaultMode: state.defaultMode,
   }),
+  merge: restoreState,
 }))

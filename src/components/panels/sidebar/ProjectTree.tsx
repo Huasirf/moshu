@@ -152,6 +152,9 @@ export default function ProjectTree() {
         </Button>
       </div>
 
+      <ManuscriptGroup files={manuscriptFiles} projectPath={p} />
+      <DraftBoxGroup draftsByChapter={draftsByChapter} />
+
       {/* 1. 小说配置 */}
       <LeafItem
         iconName="book-open"
@@ -213,11 +216,6 @@ export default function ProjectTree() {
       />
       </div>
 
-      {/* 4. 草稿箱 — 独立分区，按章节分组展示草稿 */}
-      <DraftBoxGroup draftsByChapter={draftsByChapter} />
-
-      {/* 5. 正文章节 — 仅显示已定稿 */}
-      <ManuscriptGroup files={manuscriptFiles} projectPath={p} />
     </div>
   )
 }
@@ -233,7 +231,7 @@ function WorldBuildingGroup({
   archDone: number
 }) {
   const { t } = useTranslation('panels')
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const archFiles = getArchFiles()
 
   const allDone = archDone === archFiles.length

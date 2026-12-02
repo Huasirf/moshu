@@ -1,5 +1,9 @@
 ﻿import { describe, it, expect, beforeEach, vi } from 'vitest'
 
+import type { CommandExecuteParams } from '../commands/base-command'
+import type { FinalizeChapterParams } from '../commands/finalize-chapter.command'
+import type { ChapterInfo } from '../chapter-workflow'
+
 /**
  * 批量单章编排列的守卫与隔离行为（不触网、不落库，全部依赖 mock）
  *
@@ -16,7 +20,10 @@ const guardChapterWriting = vi.fn()
 const generateExecute = vi.fn()
 const finalizeExecute = vi.fn()
 const deaifyExecute = vi.fn()
-const holder = vi.hoisted(() => ({ chapterInfo: null as any, finalizeParams: null as any }))
+const holder = vi.hoisted(() => ({
+  chapterInfo: undefined as ChapterInfo | undefined,
+  finalizeParams: undefined as FinalizeChapterParams | undefined,
+}))
 
 vi.mock('../../ipc-client', () => ({ ipc: { invoke: (...args: unknown[]) => invoke(...args) } }))
 vi.mock('../../workflow-guards', () => ({
@@ -25,14 +32,14 @@ vi.mock('../../workflow-guards', () => ({
 
 vi.mock('../commands/generate-draft.command', () => ({
   GenerateDraftCommand: class {
-    constructor(info: unknown, _model?: string, _silent?: boolean) { holder.chapterInfo = info }
-    execute(params: any) { return generateExecute(params) }
+    constructor(info: ChapterInfo, _model?: string, _silent?: boolean) { holder.chapterInfo = info }
+    execute(params: CommandExecuteParams) { return generateExecute(params) }
   },
 }))
 vi.mock('../commands/finalize-chapter.command', () => ({
   FinalizeChapterCommand: class {
-    constructor(params: unknown) { holder.finalizeParams = params as any }
-    execute(params: any) { return finalizeExecute(params) }
+    constructor(params: FinalizeChapterParams) { holder.finalizeParams = params }
+    execute(params: CommandExecuteParams) { return finalizeExecute(params) }
   },
 }))
 vi.mock('../commands/deaify.command', () => ({
@@ -40,7 +47,7 @@ vi.mock('../commands/deaify.command', () => ({
     lastRefinedContent?: string
     lastRevisionId?: number
     constructor(_params: unknown) { /* noop */ }
-    execute(params: any) { return deaifyExecute(params, this) }
+    execute(params: CommandExecuteParams) { return deaifyExecute(params, this) }
   },
 }))
 vi.mock('../commands/refresh-blueprint.command', () => ({
@@ -165,6 +172,26 @@ describe('BatchChapterCommand 单章隔离', () => {
 })
 
 describe('BatchChapterCommand 场景表', () => {
+  it.each([
+    { planOrigin: 'author' },
+    { beats: [{ kind: 'dialogue', visibleAction: '记账人先问价。' }] },
+    { assetRefs: [{ type: 'location', id: '81', expect: 'enter', excerpt: '柜台正对院门。' }] },
+  ])('保留作者编排的一场短场景，兼容没有来源标记的已有节拍与引用（%o）', async extra => {
+    const scene = { id: 's1', title: '当铺', goal: '问价', words: 300, ...extra }
+    invoke.mockImplementation(async channel => channel === 'db:blueprint-get' ? { ...baseBp, scenes: [scene] } : undefined)
+    generateExecute.mockImplementation(async (params: ReturnType<typeof ctx>) => {
+      params.context.data.draftPath = 'moshu://draft/1'
+      return (params.context.data.draftContent = normalDraft())
+    })
+    const params = ctx()
+    await new BatchChapterCommand(16, opts({ enableScenePlanning: true })).execute(params as never)
+
+    expect(params.callbacks.log).toHaveBeenCalledWith(expect.stringContaining('已保留作者编排'))
+    expect(holder.chapterInfo!.scenes).toHaveLength(1)
+    expect(holder.chapterInfo!.scenes![0]!).toMatchObject(extra)
+    expect(finalizeExecute).toHaveBeenCalledTimes(1)
+  })
+
   it('蓝图已有可用场景表时直接注入写稿，不重复拆解', async () => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'db:blueprint-get') {
@@ -178,7 +205,7 @@ describe('BatchChapterCommand 场景表', () => {
       }
       return undefined
     })
-    generateExecute.mockImplementation(async (params: any) => {
+    generateExecute.mockImplementation(async (params: CommandExecuteParams) => {
       const good = normalDraft()
       params.context.data.draftPath = 'moshu://draft/1'
       params.context.data.draftContent = good
@@ -188,8 +215,8 @@ describe('BatchChapterCommand 场景表', () => {
     const cmd = new BatchChapterCommand(16, opts({ enableScenePlanning: true }))
     await cmd.execute(ctx() as never)
 
-    expect(holder.chapterInfo.scenes).toHaveLength(2)
-    expect(holder.chapterInfo.scenes[0].title).toBe('当铺门口')
+    expect(holder.chapterInfo!.scenes).toHaveLength(2)
+    expect(holder.chapterInfo!.scenes![0]!.title).toBe('当铺门口')
     expect(generateExecute).toHaveBeenCalledTimes(1)
   })
 })
@@ -198,12 +225,12 @@ describe('BatchChapterCommand 正文完整性守卫', () => {
   it('重复拼接稿触发重生成，第二次正常则继续定稿', async () => {
     const bad = normalDraft() + normalDraft()
     generateExecute
-      .mockImplementationOnce(async (params: any) => {
+      .mockImplementationOnce(async (params: CommandExecuteParams) => {
         params.context.data.draftPath = 'moshu://draft/1'
         params.context.data.draftContent = bad
         return bad
       })
-      .mockImplementationOnce(async (params: any) => {
+      .mockImplementationOnce(async (params: CommandExecuteParams) => {
         const good = normalDraft('阿箬把灯递给他，风停了。')
         params.context.data.draftPath = 'moshu://draft/2'
         params.context.data.draftContent = good
@@ -220,7 +247,7 @@ describe('BatchChapterCommand 正文完整性守卫', () => {
 
   it('两次都重复拼接则判本章失败，且不再定稿', async () => {
     const bad = normalDraft() + normalDraft()
-    generateExecute.mockImplementation(async (params: any) => {
+    generateExecute.mockImplementation(async (params: CommandExecuteParams) => {
       params.context.data.draftPath = 'moshu://draft/1'
       params.context.data.draftContent = bad
       return bad
@@ -240,7 +267,7 @@ describe('BatchChapterCommand 字数门禁', () => {
   it('超硬上限直接判失败（不重试）', async () => {
     // 唯一内容的长稿：避免触发「重复拼接」而走入完整性重试分支
     const huge = Array.from({ length: 260 }, (_, i) => `第${i}次潮汐退去，盐壳裂开一道缝，他把碎片收进布袋里编号 ${i}。`).join('')
-    generateExecute.mockImplementation(async (params: any) => {
+    generateExecute.mockImplementation(async (params: CommandExecuteParams) => {
       params.context.data.draftPath = 'moshu://draft/1'
       params.context.data.draftContent = huge
       return huge
@@ -257,12 +284,12 @@ describe('BatchChapterCommand 字数门禁', () => {
 
   it('过短时重生成一次', async () => {
     generateExecute
-      .mockImplementationOnce(async (params: any) => {
+      .mockImplementationOnce(async (params: CommandExecuteParams) => {
         params.context.data.draftPath = 'moshu://draft/1'
         params.context.data.draftContent = '太短了。'
         return '太短了。'
       })
-      .mockImplementationOnce(async (params: any) => {
+      .mockImplementationOnce(async (params: CommandExecuteParams) => {
         const good = normalDraft()
         params.context.data.draftPath = 'moshu://draft/2'
         params.context.data.draftContent = good
@@ -278,7 +305,7 @@ describe('BatchChapterCommand 字数门禁', () => {
 
 describe('BatchChapterCommand 定稿豁免策略', () => {
   const setupGeneration = () => {
-    generateExecute.mockImplementation(async (params: any) => {
+    generateExecute.mockImplementation(async (params: CommandExecuteParams) => {
       const good = normalDraft()
       params.context.data.draftPath = 'moshu://draft/1'
       params.context.data.draftContent = good
@@ -303,7 +330,7 @@ describe('BatchChapterCommand 定稿豁免策略', () => {
 
 describe('BatchChapterCommand 去AI味降级', () => {
   it('去AI味抛错时保留原稿继续定稿，并标注未去味', async () => {
-    generateExecute.mockImplementation(async (params: any) => {
+    generateExecute.mockImplementation(async (params: CommandExecuteParams) => {
       const good = normalDraft()
       params.context.data.draftPath = 'moshu://draft/1'
       params.context.data.draftContent = good

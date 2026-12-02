@@ -2,6 +2,7 @@ import { ipcMain, dialog } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { assertPathAccess, grantPathAccess } from '../path-guard'
+import { CHAPTER_PATTERNS } from '../services/novel-headings'
 
 /**
  * 导入小说控制器 — 处理文件选择与章节拆分
@@ -12,20 +13,6 @@ import { assertPathAccess, grantPathAccess } from '../path-guard'
  * 3. Markdown 标题格式："# 第X章 标题"
  * 如果所有正则均不命中，则将整个文件视为单章。
  */
-
-// ===== 拆章正则池 =====
-
-/** 中文"第X章"格式（支持中文数字和阿拉伯数字，冒号可有可无） */
-const RE_CN_CHAPTER = /^第[一二三四五六七八九十百千零\d]+章[\s：:·—-]*(.*)/
-
-/** 英文 "Chapter X" 格式 */
-const RE_EN_CHAPTER = /^Chapter\s+(\d+)[\s：:·—-]*(.*)/i
-
-/** Markdown 标题格式："# 第X章" 或 "## Chapter X" */
-const RE_MD_HEADING = /^#{1,3}\s+(?:第[一二三四五六七八九十百千零\d]+章|Chapter\s+\d+)[\s：:·—-]*(.*)/i
-
-/** 所有候选正则 */
-const CHAPTER_PATTERNS = [RE_CN_CHAPTER, RE_EN_CHAPTER, RE_MD_HEADING]
 
 /** 中文数字到阿拉伯数字的映射 */
 function chineseNumToArabic(str: string): number {

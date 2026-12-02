@@ -17,6 +17,9 @@ import { readAssetsTool } from './read-assets.tool'
 import { readCharacterStateTool } from './read-character-state.tool'
 import { readRelationsTool } from './read-relations.tool'
 import { readPipelineTool } from './read-pipeline.tool'
+import { reviewChaptersTool } from './review-chapters.tool'
+import { expandChapterTool } from './expand-chapter.tool'
+import { draftChaptersTool } from './draft-chapters.tool'
 import { readReviewFindingsTool } from './read-review-findings.tool'
 import { listChaptersTool } from './list-chapters.tool'
 import { writeFileTool } from './write-file.tool'
@@ -41,6 +44,9 @@ export const builtinTools = [
   readRelationsTool,
   readPipelineTool,
   readReviewFindingsTool,
+  reviewChaptersTool,
+  expandChapterTool,
+  draftChaptersTool,
   listChaptersTool,
   // 行动 Tool（需确认）
   writeFileTool,

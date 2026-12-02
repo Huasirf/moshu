@@ -1,14 +1,15 @@
 /**
  * AssetRepository — 资产总表 (canon_items 表)
  *
- * 用 entity_type 区分资产类别：item / location / skill / faction / secret / number。
+ * 用 entity_type 区分资产类别：item / location / skill / faction / secret / event / number。
  * 角色（character）仍以 characters 表为准，这里的实体类型位只为统一引用口径保留。
  * type_data_json 存各类型专属字段（如 number 的 value、skill 的等级），写入前做校验。
  */
 import { getProjectDb } from '../database'
+import { EVENT_ASSET_FIELD_KEYS, invalidEventAssetField } from '../../src/shared/asset-event'
 
 export const ASSET_ENTITY_TYPES = [
-  'character', 'item', 'location', 'skill', 'faction', 'secret', 'number',
+  'character', 'item', 'location', 'skill', 'faction', 'secret', 'event', 'number',
 ] as const
 export type AssetEntityType = (typeof ASSET_ENTITY_TYPES)[number]
 
@@ -26,6 +27,8 @@ export interface AssetRef {
   type: AssetEntityType
   id: string
   expect: AssetRefExpect
+  /** The author-approved visible description for this specific use of the material. */
+  excerpt?: string
 }
 
 export interface AssetData {
@@ -120,6 +123,13 @@ export function validateAssetTypeData(entityType: AssetEntityType, raw: unknown)
   const data = raw as Record<string, unknown>
   if (entityType === 'number' && data.value !== undefined && !Number.isFinite(data.value)) {
     throw new Error('INVALID_NUMBER_VALUE')
+  }
+  if (entityType === 'event') {
+    const invalidField = invalidEventAssetField(data)
+    if (invalidField) throw new Error(`INVALID_EVENT_FIELD:${invalidField}`)
+    if (EVENT_ASSET_FIELD_KEYS.some((key) => typeof data[key] === 'string' && (data[key] as string).length > MAX_TEXT_LEN)) {
+      throw new Error('ASSET_TEXT_TOO_LONG')
+    }
   }
   return data
 }

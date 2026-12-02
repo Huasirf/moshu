@@ -6,6 +6,7 @@ import i18n from '../../i18n'
 import { getBatchRange, getBatchResults, resetBatchReport, summarizeBatch } from './batch-report'
 
 import type { DraftStatus } from '../../shared/draft-status'
+import type { AuthorCoreConfig } from '../../shared/author-core'
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'commands', ...opts })
 
@@ -15,6 +16,11 @@ const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'co
 export type { DraftStatus, DraftMeta }
 
 export interface ChapterInfo {
+  /** 本次正文写手。null 表示标准写手，省略则沿用本书配置。 */
+  authorOverride?: AuthorCoreConfig | null
+  /** 只控制本次人格构思的阅历召回。 */
+  authorUseExperience?: boolean
+  authorReferenceIds?: string[]
   chapterNumber: number
   title: string
   role: string
@@ -47,6 +53,7 @@ export interface ChapterAssetRef {
   type: string
   name: string
   expect: string
+  excerpt?: string
 }
 
 export interface RefineOnlyParams {
@@ -68,6 +75,7 @@ export interface RefineFromReviewParams {
 }
 
 export interface ReviewOnlyParams {
+  expectedProjectPath?: string
   chapterNumber: number
   chapterTitle: string
   draftPath: string
@@ -232,6 +240,7 @@ export function createReviewOnlyWorkflow(params: ReviewOnlyParams): WorkflowDefi
             draftContent: params.draftContent,
             chapterNumber: params.chapterNumber,
             reviewFocus: params.reviewFocus,
+            expectedProjectPath: params.expectedProjectPath,
           })
           return cmd.execute({ step, context, callbacks })
         },
@@ -457,6 +466,9 @@ export function createRefreshBlueprintWorkflow(chapterNumber: number, modelId?: 
 }
 
 export interface BatchGenerateWorkflowParams {
+  author?: import('../author-core-client').ActiveAuthor | null
+  authorOverride?: ChapterInfo['authorOverride']
+  authorUseExperience?: boolean
   startChapter: number
   endChapter: number
   autoReview: boolean
@@ -504,6 +516,9 @@ export function createBatchGenerateWorkflow(params: BatchGenerateWorkflowParams)
       executor: async (step, context, callbacks) => {
         const { BatchChapterCommand } = await import('./commands/batch-chapter.command')
         const cmd = new BatchChapterCommand(n, {
+          authorOverride: params.authorOverride,
+          author: params.author,
+          authorUseExperience: params.authorUseExperience,
           autoReview: params.autoReview,
           reviewMaxRounds: params.reviewMaxRounds,
           reviewGate: params.reviewGate,

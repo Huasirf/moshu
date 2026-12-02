@@ -47,7 +47,10 @@ describe('P1 数据层 Repository', () => {
     it('写入并读回 asset_refs / scenes / wordsTarget / status / beatTags', () => {
       BlueprintRepository.upsert(makeBlueprint({
         assetRefs: [{ type: 'item', id: '7', expect: 'acquire' }],
-        scenes: [{ id: 's1', title: '山门', summary: '主角入门' }],
+        scenes: [{ id: 's1', title: '山门', summary: '主角入门',
+          assetRefs: [{ type: 'location', id: '8', expect: 'enter', excerpt: '石阶缺了一个角' }],
+          beats: [{ id: 'b1', kind: 'setting', viewpoint: '林轩', visibleAction: '他绕过断角', words: 90 }],
+        }],
         wordsTarget: 3200,
         status: 'drafted',
         beatTags: ['激励事件', '转折'],
@@ -56,6 +59,8 @@ describe('P1 数据层 Repository', () => {
       const saved = BlueprintRepository.getByChapter(1)!
       expect(saved.assetRefs).toEqual([{ type: 'item', id: '7', expect: 'acquire' }])
       expect(saved.scenes?.[0].title).toBe('山门')
+      expect(saved.scenes?.[0].assetRefs?.[0].excerpt).toBe('石阶缺了一个角')
+      expect(saved.scenes?.[0].beats).toEqual([{ id: 'b1', kind: 'setting', viewpoint: '林轩', visibleAction: '他绕过断角', words: 90 }])
       expect(saved.wordsTarget).toBe(3200)
       expect(saved.status).toBe('drafted')
       expect(saved.beatTags).toEqual(['激励事件', '转折'])
@@ -107,6 +112,37 @@ describe('P1 数据层 Repository', () => {
       expect(AssetRepository.getById(id)).toBeNull()
     })
 
+    it('event 复用 canon_items 稳定 ID，并完整保存可空事件档案', () => {
+      const id = AssetRepository.upsert({
+        entityType: 'event',
+        name: '夜半换票',
+        description: '两人在码头调换票根，留下盐渍折痕。',
+        typeData: {
+          motivation: '避开巡渊卫的名单',
+          process: '',
+          consequences: '真正的目的地被掩盖',
+          presentAndInformed: '墨砚、检票员',
+          visibleClues: '返程联上的盐渍',
+        },
+      })
+
+      const saved = AssetRepository.getByName('event', '夜半换票')!
+      expect(saved.id).toBe(id)
+      expect(saved.entityType).toBe('event')
+      expect(saved.description).toBe('两人在码头调换票根，留下盐渍折痕。')
+      expect(saved.typeData).toEqual({
+        motivation: '避开巡渊卫的名单',
+        process: '',
+        consequences: '真正的目的地被掩盖',
+        presentAndInformed: '墨砚、检票员',
+        visibleClues: '返程联上的盐渍',
+      })
+
+      expect(AssetRepository.upsert({ id, entityType: 'event', name: '夜半换票', typeData: saved.typeData })).toBe(id)
+      expect(AssetRepository.getAll('event')).toHaveLength(1)
+      expect(AssetRepository.getAll('item')).toHaveLength(0)
+    })
+
     it('type_data 与入参校验', () => {
       expect(() => AssetRepository.upsert({ entityType: 'item', name: '  ' })).toThrow(/INVALID_ASSET_NAME/)
       expect(() => AssetRepository.upsert({ entityType: 'spaceship' as never, name: 'x' }))
@@ -115,6 +151,8 @@ describe('P1 数据层 Repository', () => {
         .toThrow(/INVALID_NUMBER_VALUE/)
       expect(() => AssetRepository.upsert({ entityType: 'item', name: 'x', typeData: [] as never }))
         .toThrow(/INVALID_TYPE_DATA/)
+      expect(() => AssetRepository.upsert({ entityType: 'event', name: '坏事件', typeData: { motivation: 1 } }))
+        .toThrow(/INVALID_EVENT_FIELD/)
     })
   })
 

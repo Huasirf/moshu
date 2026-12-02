@@ -5,6 +5,7 @@
  */
 import { getProjectDb } from '../database'
 import type { AssetRef } from './asset-repository'
+import type { SceneBeat } from '../../src/shared/scene-beat'
 import { BLUEPRINT_STAGES, type BlueprintStage } from '../../src/shared/chapter-stage'
 
 /** 场景拆解条目（scenes_json 的单项，字段按需扩展） */
@@ -13,6 +14,8 @@ export interface BlueprintScene {
     title?: string
     summary?: string
     assetRefs?: AssetRef[]
+    beats?: SceneBeat[]
+    planOrigin?: 'author' | 'model'
     /** 场景目标：这一场要推进到哪一步 */
     goal?: string
     /** 场景核心冲突 */
@@ -153,13 +156,13 @@ export class BlueprintRepository {
     }
 
     /** 获取所有蓝图（按章节号排序） */
-    static getAll(): BlueprintData[] {
+    static getAll(range?: { start: number; end: number }): BlueprintData[] {
         const db = getProjectDb()
         if (!db) return []
 
-        const rows = db.prepare(
-            'SELECT * FROM blueprints ORDER BY chapter_number ASC'
-        ).all() as BlueprintRow[]
+        const rows = (range
+            ? db.prepare('SELECT * FROM blueprints WHERE chapter_number BETWEEN ? AND ? ORDER BY chapter_number').all(range.start, range.end)
+            : db.prepare('SELECT * FROM blueprints ORDER BY chapter_number').all()) as BlueprintRow[]
 
         return rows.map(rowToData)
     }

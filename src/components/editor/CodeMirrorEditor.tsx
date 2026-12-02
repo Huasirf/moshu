@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
 import CodeMirror, { ReactCodeMirrorRef, EditorView, ViewUpdate, ExternalChange } from '@uiw/react-codemirror'
 import { keymap, Decoration, type DecorationSet } from '@codemirror/view'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
@@ -8,14 +8,15 @@ import { openSearchPanel, closeSearchPanel, search } from '@codemirror/search'
 import { Sparkles, Bold } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
+import { useLayoutStore } from '../../stores/layout-store'
+import { useAgentStore } from '../../stores/agent-store'
+import { closeSelectionEdit, generateSelectionEdit, openSelectionEdit, trackSelectionEdit, useSelectionEdit } from '../../services/selection-edit'
+import { attachDraftSelection } from '../../services/selection-revision-client'
+import SelectionEditPanel from './SelectionEditPanel'
+import { countDraftWords } from '../../services/text-integrity'
 import {
   takeEditorReveal, subscribeEditorReveal, resolveRevealRange, type EditorRevealRequest,
 } from '../../services/editor-reveal'
-
-/** 统计字数（简单字符数统计，包含空格换行等格式符） */
-function countWords(text: string): number {
-  return text.length
-}
 
 // ===== 全局搜索跳转：定位并高亮命中 =====
 
@@ -46,7 +47,7 @@ function applyReveal(view: EditorView, req: EditorRevealRequest) {
   if (!view.dom.isConnected) return
   const range = resolveRevealRange(view.state.doc.toString(), req)
   view.dispatch({
-    selection: EditorSelection.cursor(range.from),
+    selection: req.select && range.exact ? EditorSelection.range(range.from, range.to) : EditorSelection.cursor(range.from),
     effects: [
       setRevealMark.of(range.exact ? { from: range.from, to: range.to } : null),
       EditorView.scrollIntoView(range.from, { y: 'center' }),
@@ -78,10 +79,18 @@ export default function CodeMirrorEditor({
 }: CodeMirrorEditorProps) {
   const { t } = useTranslation('editors')
   const editorRef = useRef<ReactCodeMirrorRef>(null)
+  const mountedView = useRef<EditorView | null>(null)
+  const inlinePreview = useSelectionEdit(s => !!s.task && !s.task.prose && s.task.view === mountedView.current)
+  useEffect(() => () => {
+    if (mountedView.current) closeSelectionEdit(mountedView.current)
+  }, [filePath])
+  useEffect(() => {
+    if (!editable && mountedView.current) closeSelectionEdit(mountedView.current)
+  }, [editable])
 
   // 全局搜索定位：编辑器已挂载时由订阅立即处理；新开 / 切换 Tab 时在编辑器创建后处理
   const filePathRef = useRef(filePath)
-  filePathRef.current = filePath
+  useLayoutEffect(() => { filePathRef.current = filePath }, [filePath])
   useEffect(() => {
     if (!filePath) return
     return subscribeEditorReveal((target) => {
@@ -93,6 +102,7 @@ export default function CodeMirrorEditor({
     })
   }, [filePath])
   const handleCreateEditor = useCallback((view: EditorView) => {
+    mountedView.current = view
     const fp = filePathRef.current
     if (!fp) return
     const req = takeEditorReveal(fp)
@@ -110,13 +120,11 @@ export default function CodeMirrorEditor({
 
   // 避免状态回路
   const lastEmittedContentRef = useRef(content)
-  const [editorContent, setEditorContent] = useState(content)
-  const hasEmittedInitialCount = useRef(false)
 
   // 键入路径的字数回调做节流：字数展示不需要键级精度，
   // 逐键 setState 会让父组件（DraftEditor 工具栏等）每个按键整体重渲染
   const onCharCountChangeRef = useRef(onCharCountChange)
-  onCharCountChangeRef.current = onCharCountChange
+  useLayoutEffect(() => { onCharCountChangeRef.current = onCharCountChange }, [onCharCountChange])
   const charCountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingCharCountRef = useRef<number | null>(null)
   const scheduleCharCount = useCallback((count: number) => {
@@ -134,48 +142,28 @@ export default function CodeMirrorEditor({
     if (charCountTimerRef.current != null) clearTimeout(charCountTimerRef.current)
   }, [])
 
-  // 更新内容
+  // CodeMirror keeps the live edit buffer. Only a changed external value should reset the saved baseline.
   useEffect(() => {
-    // 首次挂载时主动汇报一次字数
-    if (!hasEmittedInitialCount.current) {
-      onCharCountChange?.(countWords(content))
-      hasEmittedInitialCount.current = true
-    }
-
-    if (content !== lastEmittedContentRef.current) {
-      lastEmittedContentRef.current = content
-      setEditorContent(content)
-      // 内容经由外部变动（例如打开新文件）
-      onCharCountChange?.(countWords(content))
-    }
-  }, [content, onCharCountChange])
+    lastEmittedContentRef.current = content
+    onCharCountChangeRef.current?.(countDraftWords(content))
+  }, [content])
 
   // ===== Bubble Menu 逻辑 =====
   const [bubbleOpen, setBubbleOpen] = useState(false)
   const [bubblePos, setBubblePos] = useState({ top: 0, left: 0 })
-  const [aiResult, setAiResult] = useState<string | null>(null)
-  const [activeAIAction, setActiveAIAction] = useState<string | null>(null)
-  const [activeActionKey, setActiveActionKey] = useState<string | null>(null)
-  const [loadingDots, setLoadingDots] = useState('.')
   const [selectionRange, setSelectionRange] = useState<{ from: number, to: number } | null>(null)
-
-  useEffect(() => {
-    if (aiResult === '') {
-      const timer = setInterval(() => setLoadingDots(d => d.length >= 3 ? '.' : d + '.'), 400)
-      return () => clearInterval(timer)
-    }
-  }, [aiResult])
 
   const handleUpdate = useCallback((v: ViewUpdate) => {
     if (v.docChanged) {
+      trackSelectionEdit(v)
       const newText = v.state.doc.toString()
       lastEmittedContentRef.current = newText
       if (!v.transactions.some(transaction => transaction.annotation(ExternalChange))) onChange?.(newText)
 
-      scheduleCharCount(countWords(newText))
+      scheduleCharCount(countDraftWords(newText))
     }
 
-      if (v.selectionSet || v.docChanged || v.geometryChanged) {
+    if (v.selectionSet || v.docChanged || v.geometryChanged) {
       const sel = v.state.selection.main
       if (sel.empty || sel.to - sel.from < 1) {
         setBubbleOpen(false)
@@ -183,12 +171,10 @@ export default function CodeMirrorEditor({
       } else {
         setSelectionRange({ from: sel.from, to: sel.to })
         // 交由下方的 useEffect 进行精准防越界座标计算与位置同步
-        if (!aiResult) {
-          setBubbleOpen(true)
-        }
+        setBubbleOpen(true)
       }
     }
-  }, [onChange, scheduleCharCount, aiResult])
+  }, [onChange, scheduleCharCount])
 
   // 监听滚动与缩放，实时更新 Bubble Menu 坐标
   useEffect(() => {
@@ -297,6 +283,7 @@ export default function CodeMirrorEditor({
         {
           key: 'Tab',
           run: (target) => {
+            if (target.state.readOnly) return false
             // 插入两个 em 空格（U+2003）= 2em = 标准中文首行缩进两字符宽
             // 使用 \u2003 而非 \u3000（全角空格），因为 em 空格在任何 Unicode 字体下
             // 都精确等于 1em，不依赖 CJK 字体加载
@@ -338,96 +325,13 @@ export default function CodeMirrorEditor({
     return exts
   }, [mode, t])
 
-  // AI 菜单处理（流式调用，实时显示生成内容）
-  const handleAIAction = async (prompt: string, _actionKey: string) => {
-    try {
-      if (!selectionRange || !editorRef.current?.view) return
-      const view = editorRef.current.view
-      const docText = view.state.doc.toString()
-      const { from, to } = selectionRange
-      const selectedText = view.state.sliceDoc(from, to)
-      // 取选区前后文，供 AI 衔接语气/时态/既定事实（不重复输出）
-      const before = docText.slice(Math.max(0, from - 600), from)
-      const after = docText.slice(to, Math.min(docText.length, to + 400))
-
-      // 文风上下文：若打开的是小说项目，注入「文风要求」与「文风指纹」以贴合作者风格
-      let styleGuidance = ''
-      try {
-        const { useProjectStore } = await import('../../stores/project-store')
-        const cfg = useProjectStore.getState().currentProject?.novelConfig
-        const parts: string[] = []
-        if (cfg?.writingStyle?.trim()) parts.push(`【文风要求】\n${cfg.writingStyle.trim().slice(0, 500)}`)
-        if (cfg?.styleReference?.trim()) parts.push(`【作者文风指纹】\n${cfg.styleReference.trim().slice(0, 800)}`)
-        if (parts.length) styleGuidance = parts.join('\n\n')
-      } catch { /* 非小说项目或无项目，忽略 */ }
-
-      const { useLLMStore } = await import('../../stores/llm-store')
-
-      // 初始化流式内容
-      setActiveAIAction(AI_ACTIONS.find(a => a.key === _actionKey)?.label || 'AI')
-      setActiveActionKey(_actionKey)
-      setAiResult('')
-
-      const systemPrompt = [
-        '你是一位顶尖的中文小说编辑。只处理【待处理文本】，并只返回处理后的正文本身，不要任何解释、标题或前后缀。',
-        '硬性要求：',
-        '- 纯文本输出，禁止使用任何 Markdown 符号；对话使用中文双引号；段落之间保留一个空行。',
-        '- 与上下文保持一致的人称、时态、语气与既定事实，不得与上下文冲突。',
-        '- 反 AI 腔：禁止段尾升华总结句；"仿佛/犹如/宛如"合计不超过 2 次；不堆砌空洞排比与情绪解说，多用具体的动作、细节与对话。',
-        styleGuidance ? `请贴合以下文风：\n${styleGuidance}` : '',
-      ].filter(Boolean).join('\n')
-
-      const userContent =
-        `要求：${prompt}\n\n` +
-        `【上文（仅供衔接参考，不要重复输出）】\n${before || '（无）'}\n\n` +
-        `【待处理文本（只处理并返回这一部分）】\n${selectedText}\n\n` +
-        `【下文（仅供衔接参考，不要重复输出）】\n${after || '（无）'}`
-
-      await useLLMStore.getState().generateStream(
-        [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userContent },
-        ],
-        {
-          onChunk: (chunk) => {
-            setAiResult(prev => (prev ?? '') + chunk)
-          },
-          onError: () => {
-            setAiResult(t('codeMirrorEditor.generateFailed'))
-          },
-        }
-      )
-    } catch (e) {
-      console.error(e)
-      setAiResult(t('codeMirrorEditor.generateFailed'))
-    }
-  }
-
-  const handleAcceptAI = () => {
-    if (selectionRange && aiResult && editorRef.current?.view) {
-      const view = editorRef.current.view
-      if (activeActionKey === 'continue') {
-        // 续写：保留原选区，在其后追加生成内容（不替换锚点）
-        view.dispatch({
-          changes: { from: selectionRange.to, to: selectionRange.to, insert: '\n\n' + aiResult },
-          selection: { anchor: selectionRange.to + 2 + aiResult.length },
-        })
-      } else {
-        // 润色/扩写/对话：替换选区
-        view.dispatch({
-          changes: { from: selectionRange.from, to: selectionRange.to, insert: aiResult }
-        })
-      }
-    }
-    setAiResult(null)
-    setActiveActionKey(null)
+  function startEdit(instruction = '', action = '') {
+    const view = editorRef.current?.view
+    if (!editable || !view || view.state.readOnly) return
+    openSelectionEdit(view, filePath, mode === 'prose', instruction, action === 'continue' ? 'after' : 'replace')
+    if (mode === 'prose') useLayoutStore.getState().openRightPanel('agent')
     setBubbleOpen(false)
-  }
-
-  const handleRejectAI = () => {
-    setAiResult(null)
-    setActiveActionKey(null)
-    setBubbleOpen(false)
+    if (instruction) void generateSelectionEdit(useAgentStore.getState().getActiveConversation()?.modelId ?? undefined)
   }
 
   // 固定 basicSetup 内存引用，防止 React 每次渲染生成新对象导致内部扩展被重载（搜索框消失的罪魁祸首）
@@ -469,16 +373,11 @@ export default function CodeMirrorEditor({
           onSave?.(lastEmittedContentRef.current)
         }
       }}>
-      <div className="flex-1 relative min-h-0 overflow-hidden"
-        onMouseDown={() => {
-          // 点击空白处关闭 Bubble Menu
-          if (aiResult) return;
-          // setBubbleOpen(false) 交给 handleUpdate 里面的 selection empty 判断即可
-        }}>
+      <div className="flex-1 relative min-h-0 overflow-hidden">
         <div className="absolute inset-0">
           <CodeMirror
             ref={editorRef}
-            value={editorContent}
+            value={content}
             height="100%"
             className="h-full"
             theme={cmTheme}
@@ -491,8 +390,13 @@ export default function CodeMirrorEditor({
         </div>
       </div>
 
+      {inlinePreview && <div className="absolute inset-x-2 bottom-2 z-40 max-h-[70%] overflow-y-auto rounded border border-[var(--color-border)] bg-[var(--color-panel)] shadow-lg"><SelectionEditPanel /></div>}
+      {editable && mode === 'prose' && !selectionRange && (
+        <button type="button" className="absolute right-3 bottom-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)]"
+          onMouseDown={e => e.preventDefault()} onClick={() => startEdit()}>{t('selectionEdit.cursor')}</button>
+      )}
       {/* Bubble Menu */}
-      {bubbleOpen && bubblePos.top !== 0 && (
+      {editable && !inlinePreview && bubbleOpen && bubblePos.top !== 0 && (
         <div
           className="fixed z-50 flex items-center gap-0.5 p-1 rounded-xl border select-none shadow-xl transform -translate-x-1/2 -translate-y-full"
           style={{
@@ -503,50 +407,6 @@ export default function CodeMirrorEditor({
           }}
           onMouseDown={(e) => e.preventDefault()} // 防止编辑器失焦
         >
-          {aiResult !== null ? (
-            <div className="w-[360px] max-h-[260px] overflow-y-auto p-2">
-              <div
-                className="text-[10px] mb-1.5 font-medium flex items-center gap-1"
-                style={{ color: 'var(--color-text-muted)' }}
-              >
-                <Sparkles size={11} style={{ color: 'var(--color-accent)' }} /> {activeAIAction ? t('codeMirrorEditor.aiPreviewWithAction', { action: activeAIAction }) : t('codeMirrorEditor.aiPreview')}
-              </div>
-              {/* 流式输入中显示动态内容 */}
-              {aiResult === '' ? (
-                <div
-                  className="text-xs leading-relaxed mb-3"
-                  style={{ color: 'var(--color-text-muted)' }}
-                >
-                  {t('codeMirrorEditor.generating')} {loadingDots}
-                </div>
-              ) : (
-                <div
-                  className="text-xs whitespace-pre-wrap leading-relaxed mb-3"
-                  style={{ color: 'var(--color-text-secondary)' }}
-                >
-                  {aiResult}
-                </div>
-              )}
-              <div className="flex items-center gap-2 justify-end">
-                <button
-                  className="px-2.5 py-1 text-xs rounded-md transition-colors"
-                  style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}
-                  onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'var(--color-hover)')}
-                  onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
-                  onClick={handleRejectAI}
-                >{t('codeMirrorEditor.cancel')}</button>
-                <button
-                  className="px-2.5 py-1 text-xs rounded-md font-medium transition-colors"
-                  style={{ backgroundColor: 'var(--color-accent)', color: '#fff' }}
-                  onMouseEnter={e => (e.currentTarget.style.opacity = '0.9')}
-                  onMouseLeave={e => (e.currentTarget.style.opacity = '1')}
-                  disabled={aiResult === ''}
-                  onClick={handleAcceptAI}
-                >{t('codeMirrorEditor.replace')}</button>
-              </div>
-            </div>
-          ) : (
-            <>
               {mode === 'document' && (
                 <>
                   <button
@@ -574,19 +434,25 @@ export default function CodeMirrorEditor({
               >
                 <Sparkles size={11} />AI
               </div>
+              <button className="px-1.5 py-1 text-xs text-[var(--color-accent)]" onClick={() => startEdit()}>{t('selectionEdit.title')}</button>
+              {mode === 'prose' && filePath?.startsWith('moshu://draft/') && <button
+                type="button" className="px-1.5 py-1 text-xs text-[var(--color-accent)]" onClick={() => {
+                  const view = editorRef.current?.view
+                  if (!view) return
+                  const { from, to } = view.state.selection.main
+                  if (attachDraftSelection(filePath, view.state.doc.toString(), { from, to, text: view.state.sliceDoc(from, to) })) setBubbleOpen(false)
+                }}>{t('agentThread.attachSelection', { ns: 'panels' })}</button>}
               {AI_ACTIONS.map(action => (
                 <button
                   key={action.key}
                   className={cn('p-1.5 rounded flex items-center gap-1 transition-colors', action.color)}
                   onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'var(--color-hover)')}
                   onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
-                  onClick={() => handleAIAction(action.prompt, action.key)}
+                  onClick={() => startEdit(action.prompt, action.key)}
                 >
                   <span className="text-[10px] tracking-widest">{action.label}</span>
                 </button>
               ))}
-            </>
-          )}
         </div>
       )}
     </div>

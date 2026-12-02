@@ -61,6 +61,7 @@ export interface LoadedSkill {
 
 class SkillRegistryImpl {
   private skills: Map<string, LoadedSkill> = new Map()
+  private loadVersion = 0
 
   /** 注册一个 Skill */
   register(skill: LoadedSkill): void {
@@ -97,7 +98,7 @@ class SkillRegistryImpl {
    *
    * 扫描指定目录下的 skill-name/SKILL.md 格式
    */
-  async loadFromDirectory(dir: string, source: SkillSource): Promise<number> {
+  async loadFromDirectory(dir: string, source: SkillSource, version = this.loadVersion): Promise<number> {
     let count = 0
     try {
       const entries = await ipc.invoke('fs:list-dir', dir)
@@ -113,6 +114,7 @@ class SkillRegistryImpl {
           if (!result.success) continue
 
           const skill = parseSkillMd(result.content, entry.name, source, entry.path, skillFile)
+          if (version !== this.loadVersion) return 0
           if (skill) {
             this.register(skill)
             count++
@@ -131,7 +133,10 @@ class SkillRegistryImpl {
    * 加载所有 Skill（内置 + 用户 + 项目）
    */
   async loadAll(): Promise<void> {
+    const version = ++this.loadVersion
+    const project = useProjectStore.getState().currentProject
     this.clear()
+    toolRegistry.unregisterBySource('skill')
 
     // 注册内置 Skill
     registerBuiltinSkills(this)
@@ -140,7 +145,8 @@ class SkillRegistryImpl {
     try {
       const moshuHome = await ipc.invoke('config:get-moshu-home')
       const userSkillsDir = `${moshuHome}/skills`
-      const userCount = await this.loadFromDirectory(userSkillsDir, 'user')
+      if (version !== this.loadVersion) return
+      const userCount = await this.loadFromDirectory(userSkillsDir, 'user', version)
       if (userCount > 0) {
         console.log(`[Skills] 加载了 ${userCount} 个用户 Skill`)
       }
@@ -149,17 +155,17 @@ class SkillRegistryImpl {
     }
 
     // 加载项目 Skill（项目/.moshu/skills/）
-    const project = useProjectStore.getState().currentProject
+    if (version !== this.loadVersion) return
     if (project) {
       const projectSkillsDir = `${project.path}/.moshu/skills`
-      const projectCount = await this.loadFromDirectory(projectSkillsDir, 'project')
+        const projectCount = await this.loadFromDirectory(projectSkillsDir, 'project', version)
       if (projectCount > 0) {
         console.log(`[Skills] 加载了 ${projectCount} 个项目 Skill`)
       }
     }
 
     // 将所有 Skill 注册为 Agent Tool
-    this.registerToToolRegistry()
+    if (version === this.loadVersion) this.registerToToolRegistry()
 
     console.log(`[Skills] 共加载 ${this.size} 个 Skill`)
   }
@@ -323,29 +329,29 @@ export const AGENT_SKILL_ROUTES: readonly AgentSkillRoute[] = [
   {
     id: 'write-draft',
     name: '写正文',
-    keywords: ['写正文', '写这一章', '写一章', '续写', '生成正文', '开始写', '起草', 'write chapter', 'continue writing', 'draft'],
+    keywords: ['写正文', '写这一章', '写一章', '续写', '生成正文', '开始写', '起草', '章纲写正文', '批量起草', 'write chapter', 'continue writing', 'draft'],
     allowedTools: [
       'read_blueprint', 'read_drafts', 'read_assets', 'read_character_state', 'read_relations',
-      'read_architecture', 'search_knowledge', 'story_read', 'story_rewrite_draft', 'open_editor',
+      'read_architecture', 'search_knowledge', 'read_story', 'draft_chapters', 'rewrite_draft', 'open_editor',
     ],
     planOps: ['set_pipeline_stage'],
-    guidance: '先读本章蓝图、角色状态与已登记资产；按蓝图的目标、事件和章末钩子写，不凭空发明未登记的关键道具。保存草稿后再把章阶段推进为 drafted。',
+    guidance: '先读本章蓝图、角色状态与已登记资产；按蓝图的目标、事件和章末钩子写，不凭空发明未登记的关键道具。无稿（含仅有空白候选稿）时按章纲写正文或批量起草，调用 draft_chapters，可传 start_chapter、end_chapter；已有正文章自动跳过，作者明确要求修改已有稿时才改用改稿工具。review_chapters 仅审，不生成正文。候选稿已自动登记为 drafted，仅在单独要求调整阶段时使用 set_pipeline_stage。',
   },
   {
     id: 'revise-draft',
     name: '改正文',
-    keywords: ['改正文', '修改正文', '重写', '改写', '润色', '调整正文', 'revise draft', 'rewrite'],
+    keywords: ['改正文', '修改正文', '重写', '改写', '润色', '调整正文', '补写', '补足', '字数', '扩写', '本书文风', 'revise draft', 'rewrite', 'expand chapter'],
     allowedTools: [
-      'story_index', 'story_read', 'story_rewrite_draft', 'story_history', 'story_undo', 'read_review_findings',
+      'search_story', 'read_story', 'expand_chapter', 'rewrite_draft', 'update_config', 'story_changes', 'undo_story_change', 'read_review_findings',
     ],
     planOps: [],
-    guidance: '全文级改写必须逐章完整读取原文再动笔；局部改动用 rewrite_draft 提交 instruction。保留事件、数字、对话与章末钩子，改完读回核对。已定稿/归档章节不可覆盖。',
+    guidance: '补足全章字数、在章中某处插入正文或按本章节拍扩写，调用 expand_chapter 生成可采纳预览。保留事件、原句和结尾，未采纳前不得声称已写入。明确整章改写时用 rewrite_draft。已定稿或归档章节不可覆盖。',
   },
   {
     id: 'edit-outline',
     name: '改大纲',
     keywords: ['改大纲', '调整大纲', '改蓝图', '修改蓝图', '后续章节', '剧情调整', 'outline', 'blueprint'],
-    allowedTools: ['read_blueprint', 'read_architecture', 'read_project_state', 'story_revise'],
+    allowedTools: ['read_blueprint', 'read_architecture', 'read_project_state', 'revise_story'],
     planOps: ['update_blueprint'],
     guidance: '先列出受影响章节；改第 N 章后，N+1 起一段区间的既有蓝图会被标记为 stale，逐章刷新即可，不整卷重写。已定稿正文不因大纲改动自动重写。',
   },
@@ -353,27 +359,27 @@ export const AGENT_SKILL_ROUTES: readonly AgentSkillRoute[] = [
     id: 'edit-character',
     name: '设角色',
     keywords: ['设角色', '改角色', '角色卡', '人物设定', '角色状态', '关系', 'character'],
-    allowedTools: ['read_characters', 'read_character_state', 'read_relations', 'story_revise'],
+    allowedTools: ['read_characters', 'read_character_state', 'read_relations', 'revise_story'],
     planOps: ['update_character', 'set_attribute', 'update_relation'],
     guidance: '角色卡改设定，角色状态与属性按章记录。数值变化用 set_attribute（带章号），关系变化用 update_relation。改完检查后续蓝图是否仍与人物动机一致。',
   },
   {
     id: 'edit-asset',
     name: '设资产',
-    keywords: ['设资产', '加道具', '新增设定', '资产库', '物品', '道具', '地点', '势力', 'asset', 'item', 'location'],
+    keywords: ['设资产', '加道具', '新增设定', '资产库', '物品', '道具', '地点', '势力', '事件', 'asset', 'item', 'location', 'event'],
     allowedTools: ['read_assets', 'read_relations'],
     planOps: ['create_asset', 'update_asset', 'delete_asset'],
-    guidance: '新增前先按「同类型 + 同名」查重，能更新就不要新建；删除资产风险最高，必须在计划中单独说明并等待作者确认。关系两端必须是已存在实体。',
+    guidance: '新增前先按「同类型 + 同名」查重，能更新就不要新建；删除资产风险最高，必须在计划中单独说明并等待作者确认。关系两端必须是已存在实体。事件用 description 记录全貌，动机/经过/后果/在场与知情人/可见线索放 typeData；事件全貌不得直接当正文素材，写手只接收章纲显式填写的可见摘录。',
   },
   {
     id: 'review-chapter',
     name: '审稿',
-    keywords: ['审稿', '审阅', '检查这一章', '找问题', '一致性检查', 'review', 'proofread'],
+    keywords: ['审稿', '审阅', '审本章', '审一下', '批量审', '复审', '检查这一章', '找问题', '一致性检查', 'review', 'proofread'],
     allowedTools: [
-      'read_drafts', 'read_review_findings', 'read_assets', 'read_character_state', 'read_relations', 'read_pipeline',
+      'review_chapters', 'read_drafts', 'read_story', 'update_config', 'read_review_findings', 'read_assets', 'read_character_state', 'read_relations', 'read_pipeline',
     ],
     planOps: [],
-    guidance: '审稿阶段只读不写。按严重度输出问题清单（error/warning/info）并给证据；需要改正文时先征得作者同意，再切换到改正文技能。',
+    guidance: '明确要求审稿或复审时调用 review_chapters，按返回的已审稿件、遗漏章和失败原因汇报。查看历史意见使用 read_review_findings。review_chapters 仅审，不改稿、不生成正文，审稿保留原文。',
   },
   {
     id: 'book-breakdown',
@@ -389,7 +395,7 @@ export const AGENT_SKILL_ROUTES: readonly AgentSkillRoute[] = [
     keywords: ['世界观', '设定集', '力量体系', '地理', '势力设定', 'worldbuilding', 'lore'],
     allowedTools: ['read_architecture', 'read_assets', 'read_relations', 'search_knowledge'],
     planOps: ['create_asset', 'update_asset', 'update_blueprint'],
-    guidance: '世界观条目尽量落成结构化资产（势力/地点/技能/秘密），便于后续按章引用。发现与既有规则冲突时先指出冲突，不擅自改写旧设定。',
+    guidance: '世界观条目尽量落成结构化资产（势力/地点/技能/秘密/事件），便于后续按章引用。事件全貌只供作者与规划查看，不要把它当作正文素材；写手只使用章纲中显式填写的可见摘录。发现与既有规则冲突时先指出冲突，不擅自改写旧设定。',
   },
 ]
 
@@ -488,8 +494,7 @@ function registerBuiltinSkills(registry: SkillRegistryImpl): void {
 - 描写是否生动
 - 是否符合整体文风设定
 
-请先使用 read_drafts 工具读取目标章节，再使用 read_architecture 读取故事架构进行对比评估。
-输出格式：每个维度评分（1-5星）+ 详细说明 + 修改建议。`,
+调用 review_chapters 生成报告，关心的维度可传入 focus；报告落库后按严重度说明问题与证据。只查询旧意见时调用 read_review_findings。`,
     },
     {
       metadata: {

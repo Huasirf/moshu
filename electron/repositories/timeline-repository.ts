@@ -197,17 +197,17 @@ export function validateTimeline(): TimelineIssue[] {
  *
  * pending / rejected 的 canon 事件不参与生成与审稿，避免把待确认时间当成事实。
  */
-export function buildTimelineContext(chapterNumber: number): string {
+export function buildTimelineContext(chapterNumber: number, includeUpcoming = true): string {
   const all = listAllEvents(2000)
   const config = getTimelineConfig()
-  const canonPrevious = CanonRepository.getTimelineUpTo(Math.max(1, chapterNumber - 1))
+  const canonPrevious = chapterNumber > 1 ? CanonRepository.getTimelineUpTo(chapterNumber - 1) : []
   const canonChapters = new Set(canonPrevious.map((e) => e.chapterNumber))
   // 已被 canon 覆盖的章节不再重复展示章纲计划，避免同一事件两套时间
   const planPrevious = all
     .filter((e) => e.chapterNumber < chapterNumber && !canonChapters.has(e.chapterNumber))
     .slice(-12)
   const current = all.filter((e) => e.chapterNumber === chapterNumber)
-  const upcoming = all.filter((e) => e.chapterNumber > chapterNumber && e.chapterNumber <= chapterNumber + 3)
+  const upcoming = includeUpcoming ? all.filter((e) => e.chapterNumber > chapterNumber && e.chapterNumber <= chapterNumber + 3) : []
 
   const formatEvent = (e: TimelineEvent) =>
     `  ${e.seq}. [${e.storyTime || e.absoluteTime || '时间未填'}] ${e.location ? `${e.location}·` : ''}${e.summary}`

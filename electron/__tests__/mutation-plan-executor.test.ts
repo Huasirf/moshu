@@ -97,6 +97,32 @@ describe('MutationPlan 执行层', () => {
     expect(AssetRepository.getByName('item', '临时道具')).toBeNull()
   })
 
+  it('create_asset 可写入 event 与可空事件档案', () => {
+    const result = executeMutationPlan(plan([step({
+      id: 'event',
+      op: 'create_asset',
+      payload: {
+        entityType: 'event',
+        name: '夜半换票',
+        description: '换票经过',
+        typeData: {
+          motivation: '',
+          process: '调换票根',
+          consequences: '',
+          presentAndInformed: '墨砚',
+          visibleClues: '盐渍',
+        },
+      },
+    })]))
+
+    expect(result.success).toBe(true)
+    expect(AssetRepository.getByName('event', '夜半换票')).toMatchObject({
+      entityType: 'event',
+      description: '换票经过',
+      typeData: { process: '调换票根', presentAndInformed: '墨砚', visibleClues: '盐渍' },
+    })
+  })
+
   it('跳过未勾选的步骤，其余步骤照常执行', () => {
     const result = executeMutationPlan(
       plan([

@@ -28,6 +28,7 @@ const MIN_AUTO_SAVE_INTERVAL_SEC = 5
 
 /** 按 filePath 索引：DraftEditor 等按 filePath 定位 Tab（个别入口的 Tab id 与 filePath 不同） */
 const flushers = new Map<string, EditorFlusher>()
+const workspaceFlushers = new Map<string, EditorFlusher>()
 
 /**
  * 注册已挂载编辑器的保存回调，返回注销函数（组件卸载时调用）。
@@ -38,6 +39,21 @@ export function registerEditorFlusher(filePath: string, flush: EditorFlusher): (
   return () => {
     if (flushers.get(filePath) === flush) flushers.delete(filePath)
   }
+}
+
+export function registerWorkspaceFlusher(id: string, flush: EditorFlusher): () => void {
+  workspaceFlushers.set(id, flush)
+  return () => {
+    if (workspaceFlushers.get(id) === flush) workspaceFlushers.delete(id)
+  }
+}
+
+export async function flushWorkspaceEditor(id: string): Promise<void> {
+  await workspaceFlushers.get(id)?.()
+}
+
+export function blueprintWorkspaceEditorId(projectPath: string, chapter?: number) {
+  return `chapter-blueprints:${JSON.stringify([projectPath, chapter ?? null])}`
 }
 
 /** 只有正文类 Tab 会被标记为未保存且能按路径写回（配置/角色卡等编辑器自带保存按钮） */
@@ -80,6 +96,9 @@ async function flushTab(tab: EditorTab & { filePath: string }): Promise<void> {
 /** 逐个保存所有未保存的正文 Tab，返回保存失败的 Tab 名称 */
 async function flushOnce(reason: FlushReason): Promise<string[]> {
   const failed: string[] = []
+  for (const [id, flush] of workspaceFlushers) {
+    try { await flush() } catch { failed.push(id) }
+  }
   const dirtyTabs = useEditorStore.getState().tabs.filter(t => t.dirty).filter(isPersistableTab)
   for (const tab of dirtyTabs) {
     try {

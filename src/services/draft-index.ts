@@ -6,6 +6,7 @@
  */
 import { ipc } from './ipc-client'
 import type { DraftStatus } from '../shared/draft-status'
+import type { DraftWriterRecord } from '../shared/author-core'
 
 // 导入后端的类型定义
 import type { DraftMeta as DB_DraftMeta } from '../../electron/repositories/draft-repository'
@@ -23,6 +24,8 @@ export interface DraftMeta {
   createdAt: string
   updatedAt?: string
   source: 'write' | 'rewrite'
+  /** 草稿作者来源；旧草稿为 undefined */
+  writer?: DraftWriterRecord
 
   // 为了尽量不改 UI，我们伪造这两个字段
   filePath: string

@@ -1,5 +1,5 @@
 ﻿import { X, FileText, Settings, Users, ArrowLeftRight, MoreHorizontal, BookOpen, History, ClipboardCheck, Globe, Save, ChevronLeft, ChevronRight, PenTool } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState, useCallback } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import {
@@ -18,12 +18,16 @@ import { registerEditorFlusher } from '../../services/editor-autosave'
 import { globalEventBus } from '../../shared/event-bus'
 import { toast } from '../ui/Toast'
 import { clearChapterTitleCache } from './Sidebar'
+import ChapterReader from '../layout/ChapterReader'
+import { useDraftStore } from '../../stores/draft-store'
+import { requestEditorReveal, type EditorRevealRequest } from '../../services/editor-reveal'
+import { attachDraftSelection } from '../../services/selection-revision-client'
+import { draftDisplayText } from '../../shared/selection-revision'
 import '../editor/novel-editor.css'
 
 // 编辑器按需加载：首屏只加载当前 Tab，避免把大纲/审稿/合并等重型组件一次性打进主包
 const NovelConfigEditor = lazy(() => import('../editor/NovelConfigEditor'))
 const CharacterEditor = lazy(() => import('../editor/CharacterEditor'))
-const ChapterCardEditor = lazy(() => import('../editor/ChapterCardEditor'))
 const WorldBuildingEditor = lazy(() => import('../editor/WorldBuildingEditor'))
 const ArchFileViewer = lazy(() => import('../editor/ArchFileViewer'))
 const DraftEditor = lazy(() => import('../editor/DraftEditor'))
@@ -188,28 +192,76 @@ export default function EditorArea({ onNewProject }: EditorAreaProps) {
   const closeTab = useEditorStore(s => s.closeTab)
   const setActiveTab = useEditorStore(s => s.setActiveTab)
   const sidebarView = useLayoutStore((s) => s.sidebarView)
-
-
-
-  // ===== 所有 Hooks 必须在条件 return 之前 =====
-
-  // 打开项目后自动打开配置 Tab
-  // 依赖 currentProject?.id + tabs.length：
-  //   - id 变化（切换项目）时触发
-  //   - tabs 被清空（clearTabs）时触发
+  const activeBlueprintTab = useEditorStore(s => {
+    const active = s.tabs.find(tab => tab.id === s.activeTabId)
+    return active?.type === 'chapter-card' ? active.id : null
+  })
   useEffect(() => {
-    if (currentProject && tabs.length === 0) {
-      // 从 store 直接取最新值，避免闭包陈旧
-      const latestTabs = useEditorStore.getState().tabs
-      if (latestTabs.length === 0) {
+    if (activeBlueprintTab) useLayoutStore.getState().openReference('blueprint-editor')
+  }, [activeBlueprintTab])
+  const loadingProject = useProjectStore(s => s.loading)
+  const projectPath = currentProject?.path
+  const [editingChapter, setEditingChapter] = useState<string | null>(null)
+  const readingPositions = useRef(new Map<string, number>())
+  const editLocation = useRef<() => EditorRevealRequest | null>(null)
+  const pendingReaderSelection = useRef<EditorRevealRequest | null>(null)
+  const openedProject = useRef<string | null>(null)
+
+  // 草稿元数据在 openProject 完成前载入。作者在等待时打开的标签优先。
+  useEffect(() => {
+    if (!projectPath) { openedProject.current = null; return }
+    if (loadingProject || openedProject.current === projectPath || useEditorStore.getState().tabs.length) return
+    let cancelled = false
+    const canOpen = () => !cancelled && useProjectStore.getState().currentProject?.path === projectPath && !useEditorStore.getState().tabs.length
+    const openInitialTab = async () => {
+      const chapters = Object.values(useDraftStore.getState().draftsByChapter).flat().filter(draft => draft.status !== 'archived')
+      const previous = localStorage.getItem(`moshu-reading-chapter:${projectPath}`)
+      const latest = chapters.find(draft => String(draft.id) === previous)
+        ?? chapters.sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '') || b.id - a.id)[0]
+      if (latest) {
+        const [full, blueprint] = await Promise.all([
+          ipc.invoke('db:draft-get-full', latest.id),
+          latest.chapterTitle ? null : ipc.invoke('db:blueprint-get', latest.chapterNumber).catch(() => null),
+        ])
+        if (!canOpen()) return
+        if (full) {
+          openFile({ id: latest.filePath, filePath: latest.filePath, type: 'chapter', content: full.content, chapterNumber: latest.chapterNumber,
+            name: latest.chapterTitle || [t('workbench.chapter', { ns: 'layout', number: latest.chapterNumber }), blueprint?.title].filter(Boolean).join(' · ') })
+          openedProject.current = projectPath
+          return
+        }
+      }
+      if (canOpen()) {
         openFile({ id: 'config', name: t('editorArea.configTab'), type: 'config' })
+        openedProject.current = projectPath
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentProject?.id, tabs.length])
+    void openInitialTab().catch(error => {
+      console.warn('[Workbench] Could not open the previous chapter', error)
+      if (canOpen()) openFile({ id: 'config', name: t('editorArea.configTab'), type: 'config' })
+    })
+    return () => { cancelled = true }
+  }, [projectPath, loadingProject, openFile, t])
 
   // 防御性兜底：tabs 有内容但 activeTabId 无效时，激活第一个 tab
   const activeTab = tabs.find((t) => t.id === activeTabId)
+  const chapterKey = JSON.stringify([projectPath, activeTabId])
+  const readingChapter = activeTab?.type === 'chapter' && editingChapter !== chapterKey
+  const legacyDraftId = activeTab?.type === 'chapter' && activeTab.chapterNumber === undefined
+    ? activeTab.filePath?.match(/^moshu:\/\/(?:draft|manuscript)\/(\d+)$/)?.[1]
+    : undefined
+  const legacyChapterNumber = useDraftStore(s => legacyDraftId ? Object.values(s.draftsByChapter)
+    .find(versions => versions.some(version => String(version.id) === legacyDraftId))?.[0]?.chapterNumber : undefined)
+  const historyChapter = activeTab?.type === 'chapter' ? activeTab.chapterNumber ?? legacyChapterNumber : undefined
+  useLayoutEffect(() => {
+    const req = pendingReaderSelection.current
+    if (!readingChapter && req && req.filePath === activeTab?.filePath) requestEditorReveal(req)
+    pendingReaderSelection.current = null
+  }, [readingChapter, activeTab?.filePath])
+  useEffect(() => {
+    const match = activeTab?.type === 'chapter' && activeTab.filePath?.match(/^moshu:\/\/(?:draft|manuscript)\/(\d+)$/)
+    if (projectPath && match) localStorage.setItem(`moshu-reading-chapter:${projectPath}`, match[1])
+  }, [activeTab?.type, activeTab?.filePath, projectPath])
   useEffect(() => {
     if (tabs.length > 0 && !activeTab) {
       setActiveTab(tabs[0].id)
@@ -525,68 +577,41 @@ export default function EditorArea({ onNewProject }: EditorAreaProps) {
       className="w-full h-full flex flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--color-editor-bg)' }}
     >
-      {/* Tab 条：左右箭头 + 可横向滚动区域 + 三个点菜单 */}
       <div
-        className="no-select flex items-center flex-shrink-0"
-        style={{
-          height: 'var(--height-tab)',
-          backgroundColor: 'var(--color-tab-bg)',
-          borderBottom: '1px solid var(--color-border)',
-        }}
+        className="workbench-doc-header no-select"
       >
-        {/* Tab 列表可滚动区域 */}
         <div
           ref={tabBarRef}
-          className="flex items-center flex-1 h-full overflow-x-auto"
+          data-doc-tabs
+          className="flex items-center flex-1 min-w-0 overflow-x-auto"
           style={{ scrollbarWidth: 'none' }}
         >
           {tabs.map((tab) => (
             <div
               key={tab.id}
               ref={tab.id === activeTabId ? activeTabRef : undefined}
-              className="flex items-center gap-1.5 px-3 h-full text-sm cursor-pointer group flex-shrink-0 relative transition-colors"
-              style={{
-                backgroundColor: activeTabId === tab.id
-                  ? 'var(--color-tab-active)'
-                  : 'transparent',
-                /* JetBrains 激活 Tab：顶部 2px 葵紫色指示线 */
-                boxShadow: activeTabId === tab.id
-                  ? 'inset 0 2px 0 var(--color-tab-indicator)'
-                  : 'none',
-                /* 无竖分割线 */
-                borderRight: 'none',
-                color: activeTabId === tab.id
-                  ? 'var(--color-text)'
-                  : 'var(--color-text-secondary)',
-              }}
-              onClick={() => setActiveTab(tab.id)}
+              className="flex items-center gap-1.5 text-sm group flex-shrink-0"
+              data-doc-tab
+              data-active={activeTabId === tab.id}
               onContextMenu={e => {
                 e.preventDefault()
                 setActiveTab(tab.id)
                 setTabMenu({ tabId: tab.id, position: { x: e.clientX, y: e.clientY } })
               }}
-              onMouseEnter={e => {
-                if (tab.id !== activeTabId) {
-                  e.currentTarget.style.backgroundColor = 'var(--color-hover)'
-                  e.currentTarget.style.color = 'var(--color-text)'
-                }
-              }}
-              onMouseLeave={e => {
-                if (tab.id !== activeTabId) {
-                  e.currentTarget.style.backgroundColor = 'transparent'
-                  e.currentTarget.style.color = 'var(--color-text-secondary)'
-                }
-              }}
             >
-              <TabIcon type={tab.type} />
-              <span className="max-w-[120px] truncate">{tab.name}</span>
+              <button type="button" className="workbench-tab-name" aria-current={activeTabId === tab.id ? 'true' : undefined}
+                title={tab.name} onClick={() => setActiveTab(tab.id)}>
+                <TabIcon type={tab.type} />
+                <span className="max-w-[152px] truncate">{tab.name}</span>
+              </button>
 
               {/* 关闭按钮区域：dirty 时显示实心圆点（英文黑点），鼠标悬停展示关闭按钮 */}
               {tab.dirty ? (
-                <span
-                  className="relative w-3.5 h-3.5 flex items-center justify-center ml-0.5 flex-shrink-0 rounded group/close hover:bg-[var(--color-hover)] cursor-pointer transition-colors"
-                  onClick={e => { e.stopPropagation(); tryCloseTab(tab.id) }}
+                <button type="button"
+                  className="relative w-3.5 h-3.5 flex items-center justify-center flex-shrink-0 rounded group/close hover:bg-[var(--color-hover)] cursor-pointer"
+                  onClick={() => tryCloseTab(tab.id)}
                   title={t('editorArea.unsavedClickToClose')}
+                  aria-label={t('editorArea.unsavedClickToClose')}
                 >
                   {/* 默认显示实心圆点，颜色与标题栏警示灯一致 */}
                   <span
@@ -595,14 +620,12 @@ export default function EditorArea({ onNewProject }: EditorAreaProps) {
                   />
                   {/* hover 时显示 X */}
                   <X size={10} className="hidden group-hover/close:block" style={{ color: 'var(--color-text-muted)' }} />
-                </span>
+                </button>
               ) : (
-                <button
-                  className="opacity-0 group-hover:opacity-100 ml-0.5 p-0.5 rounded transition-opacity"
-                  style={{ color: 'var(--color-text-muted)' }}
-                  onClick={e => { e.stopPropagation(); tryCloseTab(tab.id) }}
-                  onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'var(--color-hover)')}
-                  onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
+                <button type="button"
+                  className="workbench-tab-close"
+                  aria-label={t('close', { ns: 'common' }) + ' · ' + tab.name}
+                  onClick={() => tryCloseTab(tab.id)}
                 >
                   <X size={11} />
                 </button>
@@ -611,12 +634,38 @@ export default function EditorArea({ onNewProject }: EditorAreaProps) {
           ))}
         </div>
 
-        {/* 右侧操作区：左箭头 + 右箭头 + 三个点菜单（始终显示，类似 VSCode） */}
+        {activeTab?.type === 'chapter' && (
+          <div className="workbench-mode">
+            <button aria-pressed={readingChapter} onClick={() => setEditingChapter(null)}>{t('workbench.read', { ns: 'layout' })}</button>
+            <button aria-pressed={!readingChapter} onMouseDown={e => e.preventDefault()} onClick={() => {
+              pendingReaderSelection.current = editLocation.current?.() ?? null
+              setEditingChapter(chapterKey)
+            }}>{t('workbench.edit', { ns: 'layout' })}</button>
+            {readingChapter && activeTab.filePath?.startsWith('moshu://draft/') && <button type="button"
+              onMouseDown={e => e.preventDefault()} onClick={() => {
+                const selection = editLocation.current?.()
+                if (!selection?.select || !attachDraftSelection(selection.filePath, draftDisplayText(activeTab.content ?? ''), selection)) {
+                  toast.warning(t('agentThread.selectionRequired', { ns: 'panels' }))
+                }
+              }}>{t('agentThread.attachSelection', { ns: 'panels' })}</button>}
+            {historyChapter !== undefined && (readingChapter || !activeTab.filePath?.startsWith('moshu://draft/')) &&
+              <button type="button" title={t('draftEditor.versionHistoryTooltip', { ns: 'editors' })}
+                onClick={() => openFile({
+                  id: `version-history-ch${historyChapter}`,
+                  name: t('draftEditor.versionHistoryName', { ns: 'editors', chapter: historyChapter }),
+                  type: 'version-history',
+                  filePath: `moshu://version-history/${historyChapter}`,
+                  chapterNumber: historyChapter,
+                })}>
+                <History size={13} aria-hidden="true" />{t('draftEditor.versionHistory', { ns: 'editors' })}
+              </button>}
+          </div>
+        )}
         <div
-          className="flex items-center flex-shrink-0 h-full"
-          style={{ borderLeft: '1px solid var(--color-border)' }}
+          className="flex items-center flex-shrink-0"
         >
           <button
+            data-prev-next
             className="icon-btn flex-shrink-0"
             onClick={() => switchTab('left')}
             title={t('editorArea.prevEditor')}
@@ -624,6 +673,7 @@ export default function EditorArea({ onNewProject }: EditorAreaProps) {
             <ChevronLeft size={14} />
           </button>
           <button
+            data-prev-next
             className="icon-btn flex-shrink-0"
             onClick={() => switchTab('right')}
             title={t('editorArea.nextEditor')}
@@ -646,7 +696,8 @@ export default function EditorArea({ onNewProject }: EditorAreaProps) {
       {/* 编辑区主体 */}
       <div className="flex-1 overflow-hidden">
         <Suspense fallback={<EditorFallback />}>
-        {activeTab?.type === 'chapter' && activeTab.filePath?.startsWith('moshu://draft/') && (
+        {activeTab && readingChapter && <ChapterReader tab={activeTab} book={currentProject.path} positions={readingPositions.current} editLocation={editLocation} />}
+        {!readingChapter && activeTab?.type === 'chapter' && activeTab.filePath?.startsWith('moshu://draft/') && (
           // 草稿文件：使用 DraftEditor（工具栏含修稿/审稿/定稿按鈕）
           <DraftEditor
             key={activeTab.id}
@@ -654,7 +705,7 @@ export default function EditorArea({ onNewProject }: EditorAreaProps) {
             content={activeTab.content ?? ''}
           />
         )}
-        {activeTab?.type === 'chapter' && !activeTab.filePath?.startsWith('moshu://draft/') && (
+        {!readingChapter && activeTab?.type === 'chapter' && !activeTab.filePath?.startsWith('moshu://draft/') && (
           // 【DB 迁移备注】：终稿目前作为物理文件保存在 manuscript/ 目录是合理的（用于外部阅读器或最终打包编译导出）
           // 终稿文件（manuscript/）：用 ProseEditorWrapper（含字数信息栏）
           <ProseEditorWrapper
@@ -679,9 +730,7 @@ export default function EditorArea({ onNewProject }: EditorAreaProps) {
         {activeTab?.type === 'character' && (
           <CharacterEditor />
         )}
-        {activeTab?.type === 'chapter-card' && (
-          <ChapterCardEditor />
-        )}
+        {activeTab?.type === 'chapter-card' && <div className="h-full" aria-hidden="true" />}
         {activeTab?.type === 'world-building' && (
           <WorldBuildingEditor />
         )}
@@ -764,7 +813,8 @@ export default function EditorArea({ onNewProject }: EditorAreaProps) {
                       } else if (typeof chapterNum === 'number') {
                         // 版本历史对比没有关联修稿：合并结果另存为该章的新草稿版本，不覆盖任何已有版本
                         const { createVersionFromContent } = await import('../../services/version-service')
-                        const result = await createVersionFromContent(chapterNum, mergedText)
+                        if (!projectPath) return
+                        const result = await createVersionFromContent(chapterNum, mergedText, projectPath)
                         if (result.success) {
                           toast.success(t('editorArea.mergeSavedAsVersion', { chapter: chapterNum, version: result.version }))
                           globalEventBus.emit('REFRESH_RESOURCE', { resources: ['drafts'] })

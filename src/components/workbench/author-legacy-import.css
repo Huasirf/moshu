@@ -1,0 +1,23 @@
+.author-legacy-import,
+.author-legacy-section { display: grid; min-width: 0; gap: 8px; }
+.author-legacy-section { padding-block-start: 10px; border-top: 1px solid var(--color-border); }
+.author-legacy-files { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.author-legacy-files:empty { display: none; }
+.author-legacy-files label,
+.author-legacy-files button {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  text-align: start;
+  color: var(--color-text);
+}
+.author-legacy-files button:not(:disabled):hover { background: var(--color-hover); cursor: pointer; }
+.author-legacy-files small,
+.author-legacy-detail small { color: var(--color-text-secondary); }
+.author-legacy-detail { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--color-border); border-radius: 6px; }
+.author-legacy-detail pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }

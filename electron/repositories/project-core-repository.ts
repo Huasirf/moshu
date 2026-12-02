@@ -5,6 +5,7 @@
  * 始终只有一行数据 (id = 'main')。
  */
 import { getProjectDb } from '../database'
+import { DEFAULT_AUTHOR_ENDPOINT, readAuthorConfig, type AuthorCoreConfig } from '../../src/shared/author-core'
 
 /** project_core 表行类型 */
 export interface ProjectCoreRow {
@@ -23,6 +24,10 @@ export interface ProjectCoreRow {
     art_style: string
     negative_prompt: string
     global_guidance: string
+    review_guidance: string
+    author_core_json?: string
+    banned_terms_json: string
+    replacements_json: string
     golden_finger: string
     core_outline: string
     world_setting: string
@@ -53,6 +58,10 @@ export interface ProjectCoreData {
     artStyle: string
     negativePrompt: string
     globalGuidance: string
+    reviewGuidance?: string
+    authorCore?: AuthorCoreConfig
+    bannedTerms?: string[]
+    replacements?: Record<string, string>
     goldenFinger: string
     coreOutline: string
     worldSetting: string
@@ -65,8 +74,23 @@ export interface ProjectCoreData {
     characterStates: string
 }
 
+function parseConfigValue(value: string | undefined): unknown {
+    if (!value) return undefined
+    try { return JSON.parse(value) } catch { return undefined }
+}
+
+function bookAuthor(raw: string | undefined): AuthorCoreConfig | undefined {
+    if (!raw) return undefined
+    try { return readAuthorConfig(JSON.parse(raw)) } catch {
+        // A damaged selection remains editable. Writing requires the author to be selected again.
+        return { mode: 'persona', endpoint: DEFAULT_AUTHOR_ENDPOINT }
+    }
+}
+
 /** 数据库行 → 前端数据 */
 function rowToData(row: ProjectCoreRow): ProjectCoreData {
+    const terms = parseConfigValue(row.banned_terms_json)
+    const replacements = parseConfigValue(row.replacements_json)
     return {
         projectName: row.project_name,
         genre: row.genre,
@@ -82,6 +106,12 @@ function rowToData(row: ProjectCoreRow): ProjectCoreData {
         artStyle: row.art_style ?? '',
         negativePrompt: row.negative_prompt ?? '',
         globalGuidance: row.global_guidance,
+        reviewGuidance: row.review_guidance ?? '',
+        authorCore: bookAuthor(row.author_core_json),
+        bannedTerms: Array.isArray(terms) ? terms.filter((term): term is string => typeof term === 'string') : [],
+        replacements: replacements && typeof replacements === 'object' && !Array.isArray(replacements)
+            ? Object.fromEntries(Object.entries(replacements).filter((pair): pair is [string, string] => typeof pair[1] === 'string'))
+            : {},
         goldenFinger: row.golden_finger,
         coreOutline: row.core_outline ?? '',
         worldSetting: row.world_setting ?? '',
@@ -140,6 +170,7 @@ export class ProjectCoreRepository {
             artStyle: 'art_style',
             negativePrompt: 'negative_prompt',
             globalGuidance: 'global_guidance',
+            reviewGuidance: 'review_guidance',
             goldenFinger: 'golden_finger',
             coreOutline: 'core_outline',
             worldSetting: 'world_setting',
@@ -156,10 +187,24 @@ export class ProjectCoreRepository {
         const values: unknown[] = []
 
         for (const [camel, col] of Object.entries(fieldMap)) {
-            if (camel in data) {
+            const value = (data as Record<string, unknown>)[camel]
+            if (value !== undefined) {
                 setClauses.push(`${col} = ?`)
-                values.push((data as Record<string, unknown>)[camel])
+                values.push(value)
             }
+        }
+
+        if (data.bannedTerms !== undefined) {
+            setClauses.push('banned_terms_json = ?')
+            values.push(JSON.stringify(data.bannedTerms))
+        }
+        if (data.authorCore !== undefined) {
+            setClauses.push('author_core_json = ?')
+            values.push(JSON.stringify(readAuthorConfig(data.authorCore)))
+        }
+        if (data.replacements !== undefined) {
+            setClauses.push('replacements_json = ?')
+            values.push(JSON.stringify(data.replacements))
         }
 
         if (setClauses.length === 0) return

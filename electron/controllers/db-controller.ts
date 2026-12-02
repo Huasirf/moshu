@@ -8,6 +8,9 @@ import { readRehearsalContext, requireProjectDatabase } from '../repositories/re
 import { indexStory, readStoryDocument, applyStoryRevision, listStoryRevisions, undoStoryRevision } from '../repositories/story-revision-repository'
 import type { StoryReadRequest, StoryRevisionRequest } from '../../src/shared/story-revision'
 import { MOSHU_HOME } from '../utils/config-utils'
+import { inspectorBookFields, inspectorBookTextLimit } from '../../src/shared/inspector-book-text'
+import { authorStudio } from '../services/author-studio-service'
+import { outlineDigest } from '../services/author-scene-planning'
 
 // 导入所有 Repository
 import { ProjectCoreRepository, ProjectCoreData } from '../repositories/project-core-repository'
@@ -21,9 +24,10 @@ import {
 } from '../repositories/timeline-repository'
 import { BlueprintRepository, BlueprintData } from '../repositories/blueprint-repository'
 import { CharacterRepository, CharacterData, CharacterStateData } from '../repositories/character-repository'
-import { DraftRepository } from '../repositories/draft-repository'
+import { DraftRepository, type DraftCreateInput } from '../repositories/draft-repository'
 import { ChapterSearchRepository, type ChapterSearchResult } from '../repositories/chapter-search-repository'
 import { RevisionRepository } from '../repositories/revision-repository'
+import { AuthorThreadRepository } from '../repositories/author-thread-repository'
 import { ReviewRepository } from '../repositories/review-repository'
 import { PostProcessRepository } from '../repositories/post-process-repository'
 
@@ -80,6 +84,10 @@ import type { ReviewFindingStatus } from '../repositories/review-finding-reposit
 const MANUAL_BACKUP_KEEP = 20
 
 export function registerDatabaseController() {
+  let threads: AuthorThreadRepository | undefined
+  const journal = () => threads ??= new AuthorThreadRepository(MOSHU_HOME)
+  ipcMain.handle('agent:threads-read', () => journal().read())
+  ipcMain.handle('agent:threads-write', (_event, patch) => journal().write(patch))
   const agentStatePath = path.join(MOSHU_HOME, 'author-agent-state.json')
   ipcMain.handle('agent:state-read', () => {
     if (!fs.existsSync(agentStatePath)) return null
@@ -132,8 +140,21 @@ export function registerDatabaseController() {
   // ============================================================
   // 1. project_core — 项目主台账
   // ============================================================
-  ipcMain.handle('db:project-core-get', async () => {
+  ipcMain.handle('db:project-core-get', async (_event, projectPath?: string) => {
+    if (projectPath !== undefined) requireProjectDatabase(projectPath)
     return ProjectCoreRepository.get()
+  })
+
+  ipcMain.handle('db:inspector-book-text-save', (_event, input: import('../../src/shared/ipc-channels').InspectorBookTextSave) => {
+    const db = requireProjectDatabase(input?.projectPath)
+    return db.transaction(() => {
+      const { field, expected, text } = input
+      if (!inspectorBookFields.some(value => value === field) || typeof expected !== 'string' ||
+        typeof text !== 'string' || text.length > inspectorBookTextLimit || text.includes('\0')) throw new Error('INVALID_BOOK_TEXT')
+      const core = ProjectCoreRepository.get()
+      if (!core || (core[field] ?? '') !== expected) throw new Error('BOOK_TEXT_REVISION_CONFLICT')
+      if (expected !== text) ProjectCoreRepository.update({ [field]: text })
+    }).immediate()
   })
 
   ipcMain.handle('db:project-core-update', async (_event, data: Partial<ProjectCoreData>) => {
@@ -208,17 +229,17 @@ export function registerDatabaseController() {
     return saveTimelineConfig(config)
   })
   ipcMain.handle('db:timeline-validate', async () => validateTimeline())
-  ipcMain.handle('db:timeline-context', async (_event, chapterNumber: number) => {
+  ipcMain.handle('db:timeline-context', async (_event, chapterNumber: number, includeUpcoming?: boolean) => {
     const { buildTimelineContext } = await import('../repositories/timeline-repository')
-    return buildTimelineContext(chapterNumber)
+    return buildTimelineContext(chapterNumber, includeUpcoming)
   })
 
   // ============================================================
   // 2. blueprints — 章节蓝图
   // ============================================================
-  ipcMain.handle('db:blueprint-get-all', async (_event, projectPath?: string) => {
+  ipcMain.handle('db:blueprint-get-all', async (_event, projectPath?: string, range?: { start: number; end: number }) => {
     if (projectPath !== undefined) requireProjectDatabase(projectPath)
-    return BlueprintRepository.getAll()
+    return BlueprintRepository.getAll(range)
   })
 
   ipcMain.handle('db:blueprint-commit', (_event, items: BlueprintData[], deleted: number[], expected: BlueprintData[], projectPath: string) => {
@@ -266,9 +287,10 @@ export function registerDatabaseController() {
     }
   })
 
-  ipcMain.handle('db:blueprint-mark-stale', async (_event, chapterNumbers: unknown) => {
+  ipcMain.handle('db:blueprint-mark-stale', async (_event, chapterNumbers: unknown, projectPath?: string) => {
     if (!Array.isArray(chapterNumbers)) return { success: false, error: 'EXPECTED_ARRAY' }
     try {
+      if (projectPath !== undefined) requireProjectDatabase(projectPath)
       const updated = BlueprintRepository.markStale(chapterNumbers as number[])
       return { success: true, updated }
     } catch (err) {
@@ -391,16 +413,43 @@ export function registerDatabaseController() {
   // ============================================================
   // 4. drafts — 草稿
   // ============================================================
-  ipcMain.handle('db:draft-create', async (_event, params: {
-    chapterNumber: number
-    version: number
-    source: 'write' | 'rewrite'
-    content: string
-    wordCount: number
-  }) => {
+  ipcMain.handle('db:draft-candidate-state', (_event, projectPath: string, chapterNumber: number) => {
+    requireProjectDatabase(projectPath)
+    if (!Number.isSafeInteger(chapterNumber) || chapterNumber < 1) throw new Error('INVALID_CHAPTER')
+    return DraftRepository.candidateState(chapterNumber)
+  })
+
+  ipcMain.handle('db:draft-create', async (event, params: DraftCreateInput, projectPath?: string) => {
     try {
-      const id = DraftRepository.create(params)
-      return { success: true, id }
+      // 调用方带项目路径时，先校验当前打开的库仍是同一本书，再在同一个同步区落库，
+      // 避免切书过程中把草稿写到另一本书里。
+      if (params.unwrittenOutline !== undefined || projectPath !== undefined) requireProjectDatabase(projectPath ?? '')
+      if (params.writer?.experienceRun) throw new Error('AUTHOR_EXPERIENCE_UNVERIFIED_RECEIPT')
+      if (params.experienceRunId !== undefined) {
+        if (!projectPath || params.writer?.mode !== 'persona' || !params.writer.snapshotId || params.source !== 'write') {
+          throw new Error('AUTHOR_EXPERIENCE_INVALID_RUN')
+        }
+        const previous = DraftRepository.listByChapter(params.chapterNumber).find(draft =>
+          draft.writer?.snapshotId === params.writer?.snapshotId && draft.writer?.experienceRun?.runId === params.experienceRunId)
+        if (previous) {
+          if (DraftRepository.getFull(previous.id)?.content !== params.content) throw new Error('AUTHOR_EXPERIENCE_REPLAY_CONFLICT')
+          return { success: true, id: previous.id, version: previous.version }
+        }
+        const currentAuthor = ProjectCoreRepository.get()?.authorCore
+        if (!authorStudio.bookSnapshotMatches(currentAuthor, params.writer.snapshotId)) {
+          throw new Error('AUTHOR_BOOK_SNAPSHOT_MISMATCH')
+        }
+        const receipt = authorStudio.planning().receipt(params.experienceRunId, {
+          sender: event.sender.id, path: projectPath, chapterNumber: params.chapterNumber, snapshotId: params.writer.snapshotId,
+          outlineDigest: outlineDigest(BlueprintRepository.getByChapter(params.chapterNumber)),
+        })
+        params = { ...params, writer: { ...params.writer, experienceRun: receipt } }
+      }
+      const created = DraftRepository.createWithVersion(params, {
+        allocateVersion: projectPath !== undefined, markDrafted: projectPath !== undefined && params.source === 'write',
+      })
+      if (params.experienceRunId) authorStudio.planning().release(params.experienceRunId)
+      return { success: true, id: created.id, version: created.version }
     } catch (err) {
       return { success: false, error: String(err) }
     }
@@ -418,7 +467,8 @@ export function registerDatabaseController() {
     return DraftRepository.getMeta(id)
   })
 
-  ipcMain.handle('db:draft-get-full', async (_event, id: number) => {
+  ipcMain.handle('db:draft-get-full', async (_event, id: number, projectPath?: string) => {
+    if (projectPath !== undefined) requireProjectDatabase(projectPath)
     return DraftRepository.getFull(id)
   })
 
@@ -491,7 +541,7 @@ export function registerDatabaseController() {
   // ============================================================
   // 5. revisions — 修稿
   // ============================================================
-ipcMain.handle('db:revision-create', async (_event, params: {
+  ipcMain.handle('db:revision-create', async (_event, params: {
     baseDraftId: number
     revisionIndex: number
     revisionType: 'refine' | 'review-fix'
@@ -499,15 +549,18 @@ ipcMain.handle('db:revision-create', async (_event, params: {
     reviewSourceId?: number
     content: string
     wordCount: number
-  }) => {
+  } | { selection: import('../../src/shared/selection-revision').SelectionRevisionRequest }) => {
     try {
-      const id = RevisionRepository.create(params)
+      const id = 'selection' in params ? RevisionRepository.createSelection(params.selection) : RevisionRepository.create(params)
       return { success: true, id }
     } catch (err) {
       return { success: false, error: String(err) }
     }
   })
 
+  ipcMain.handle('db:revision-list-pending', (_event, projectPath) => RevisionRepository.listPending(projectPath))
+  ipcMain.handle('db:revision-preview', (_event, projectPath, id) => RevisionRepository.previewPending(projectPath, id))
+  ipcMain.handle('db:revision-resolve', (_event, projectPath, id, version, decision) => RevisionRepository.resolvePending(projectPath, id, version, decision))
   ipcMain.handle('db:revision-list', async (_event, baseDraftId: number) => {
     return RevisionRepository.listByDraft(baseDraftId)
   })
@@ -545,6 +598,8 @@ ipcMain.handle('db:revision-create', async (_event, params: {
   // ============================================================
   // 6. reviews — 审稿
   // ============================================================
+  ipcMain.handle('db:review-commit', (_event, input) => ReviewRepository.commit(input))
+
   ipcMain.handle('db:review-create', async (_event, params: {
     baseDraftId: number
     reviewIndex: number

@@ -2,6 +2,8 @@ import { useEffect } from 'react'
 import { useLLMStore } from '../../stores/llm-store'
 import AgentHeader from './agent/AgentHeader'
 import AgentConversation from './agent/AgentConversation'
+import SelectionEditPanel from '../editor/SelectionEditPanel'
+import { useSelectionEdit } from '../../services/selection-edit'
 
 /**
  * 右侧 AI Agent 面板
@@ -13,6 +15,7 @@ export default function AIPanel() {
   // 确保 LLM store 已初始化
   const init = useLLMStore(s => s.init)
   const loaded = useLLMStore(s => s.loaded)
+  const selectionOpen = useSelectionEdit(s => s.task?.prose === true)
   useEffect(() => {
     if (!loaded) init()
   }, [init, loaded])
@@ -30,7 +33,8 @@ export default function AIPanel() {
 
       {/* 主对话区：占满剩余高度 */}
       <div className="flex-1 overflow-hidden">
-        <AgentConversation />
+        <div className={selectionOpen ? 'hidden' : 'h-full'}><AgentConversation /></div>
+        {selectionOpen && <SelectionEditPanel />}
       </div>
     </div>
   )

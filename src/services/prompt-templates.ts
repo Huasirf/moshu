@@ -8,6 +8,7 @@
  */
 
 import i18n from '../i18n'
+import { platformProsePolicy, platformReviewPolicy, PROSE_POLICY_TEMPLATE_KEYS } from './prompts/writing-policy'
 
 export interface PromptTemplate {
   /** 模板唯一标识 */
@@ -30,6 +31,8 @@ export interface PromptTemplate {
   systemRoleLocalized?: Record<string, string>
   /** Localized systemSuffix overrides */
   systemSuffixLocalized?: Record<string, string>
+  /** Explicitly published to the platform by the author after the scope split. */
+  scopeVersion?: 1
 }
 
 /** 获取翻译后的模板名称 */
@@ -52,6 +55,16 @@ export function getLocalizedContent(template: PromptTemplate): string {
 export function getLocalizedSystemRole(template: PromptTemplate): string {
   const lang = i18n.language
   return template.systemRoleLocalized?.[lang] || template.systemRoleLocalized?.[lang.split('-')[0]] || template.systemRole || ''
+}
+
+/** Add platform basics beside task-specific output instructions. */
+export function getEffectiveSystemSuffix(template: PromptTemplate): string {
+  const builtinTemplate = BUILTIN_PROMPTS.find(p => p.key === template.key)
+  return [
+    PROSE_POLICY_TEMPLATE_KEYS.has(template.key) ? platformProsePolicy() : '',
+    template.key === 'consistency_check' ? platformReviewPolicy() : '',
+    builtinTemplate ? getLocalizedSystemSuffix(builtinTemplate) : '',
+  ].filter(Boolean).join('\n\n')
 }
 
 /** Получить локализованный системный суффикс */
@@ -713,11 +726,7 @@ Rigorously derive a plot synopsis covering the entire novel. Write "structural t
 【全书架构数据池】
 {{novel_architecture}}
 
-【商业网文节奏设计原则】
-1. 黄金三章法则：第1章极速抛出"生存/高压困境"，第2章激活金手指/最大反差变量，第3章完成首次"小型打脸/破局"，留钩子。
-2. 小高潮循环：严格执行"3-5章一个小循环"。
-3. 拒绝水文与流水账：每一章都必须发生"实质性的事件变动"。
-4. 悬念钩子机制：每章结尾必须有一个让读者想连续翻页的变数。
+按本书题材与作者节奏安排事件、视角和情绪的变化。每章明确承接状态、事件因果与落点；悬念、留白、高点或阶段收束取决于章纲目标。
 
 【输出格式规定】
 ${CHAPTER_TITLE_RULES}
@@ -731,9 +740,9 @@ ${CHAPTER_TITLE_RULES}
       "title": "符合【章节命名规则】的标题",
       "purpose": "本章主角最想解决的一件事",
       "characters": ["本章互动的要人A", "要人B"],
-      "keyEvents": "主角做了什么，遭遇了什么反转，金手指怎么用的。100字左右具体说明",
+      "keyEvents": "写清人物、地点、行动、阻力、转折和结果",
       "suspenseHook": "一句话说明结尾留了什么悬念",
-      "userGuidance": "【试炼】关卡名/颜色/大类/是否单人/结算公式与点数；【属性账】进=心识/体魄/力量/敏捷；出=心识/体魄/力量/敏捷；得=心识+X,体魄+Y,力量+Z,敏捷+W。不得只写“属性提升”"
+      "userGuidance": "与本章有关的书内规则、事实、视角和需要延后披露的信息"
     },
     {
       "chapterNumber": 2
@@ -743,11 +752,7 @@ ${CHAPTER_TITLE_RULES}
 
 要求：
 - 每章的 keyEvents 控制在 100-150 字以内，信息密度必须极高。
-- 每章必须输出 userGuidance，其中【属性账】的「进」必须等于上一章的「出」；无属性变化的章节写「进=出，得=0」，不得省略。
-- 月供抽取与破障代价只允许「心识」为负，且必须在“得”里注明“月供抽取”或“破障代价”；体魄/力量/敏捷不得为负。
-- 属性只能来自试炼结算、属性点卡、非食物天材地宝、文明遗物；食物只恢复体力与精神力。
-- 单属性到线即晋升大等级，禁止写「极境」「半步X级」「X级巅峰」「满编份额」「独吞」「劣质破障」「功法系数」。
-- 奖励点数必须按规则区的公式计算，并写出完成度/排名/首通/越级系数，禁止只写区间。
+- userGuidance 记录本章实际用到的规则和状态变化，无则留空；明确写出适用条件和例外。
 - 仅给出最终的 JSON 文本，不要任何客套解释。
 
 ★【作者节奏/风格指导（如有，最高优先级）】★：
@@ -762,11 +767,7 @@ ${CHAPTER_TITLE_RULES}
 【Full Novel Architecture Data Pool】
 {{novel_architecture}}
 
-【Commercial Web Novel Pacing Design Principles】
-1. Golden Three Chapters Rule: Chapter 1 immediately presents a "survival / high-pressure dilemma"; Chapter 2 activates the golden finger / maximum contrast variable; Chapter 3 delivers the first "small face-slapping / breakthrough" with a hook.
-2. Minor Climax Cycle: Strictly enforce a "small cycle every 3–5 chapters."
-3. No filler or diary entries: Every chapter must feature a "substantive plot development."
-4. Suspense Hook Mechanism: Every chapter ending must have a variable that makes readers want to turn the page.
+Follow this book's genre and pacing. Track the starting state, character choices, cause and effect, and the ending beat for every chapter.
 
 【Output Format】
 Output each chapter strictly and exclusively in the following JSON array format:
@@ -778,7 +779,7 @@ Output each chapter strictly and exclusively in the following JSON array format:
       "title": "An engaging title",
       "purpose": "The one thing the protagonist most wants to resolve this chapter",
       "characters": ["Key person A interacting this chapter", "Person B"],
-      "keyEvents": "What the protagonist did, what reversal they encountered, how the golden finger was used. Explain in about 100 words",
+      "keyEvents": "写清人物、地点、行动、阻力、转折和结果",
       "suspenseHook": "One sentence describing the cliffhanger left at the end"
     },
     {
@@ -802,11 +803,7 @@ Requirements:
 【Пул данных архитектуры романа】
 {{novel_architecture}}
 
-【Принципы проектирования темпа коммерческого веб-романа】
-1. Правило первых трёх глав: Глава 1 немедленно представляет «ситуацию выживания / высокого давления»; Глава 2 активирует золотой палец / максимальную переменную контраста; Глава 3 выдаёт первое «маленькое унижение врага / прорыв» с крючком.
-2. Цикл малых кульминаций: строго соблюдайте «малый цикл каждые 3–5 глав».
-3. Никакой воды и дневниковых записей: каждая глава должна содержать «существенное развитие сюжета».
-4. Механизм интриги: каждое завершение главы должно содержать переменную, заставляющую читателя перевернуть страницу.
+Следуйте жанру и ритму этой книги. Укажите исходное положение, выбор героев, причинность и итог каждой главы.
 
 【Формат вывода】
 Выведите каждую главу строго и исключительно в следующем формате JSON-массива:
@@ -818,7 +815,7 @@ Requirements:
       "title": "Интересный заголовок",
       "purpose": "То, что герой хочет решить больше всего в этой главе",
       "characters": ["Ключевой персонаж A", "Персонаж B"],
-      "keyEvents": "Что сделал герой, какой контратаки он столкнулся, как был использован золотой палец. Опишите примерно 100 слов",
+      "keyEvents": "写清人物、地点、行动、阻力、转折和结果",
       "suspenseHook": "Одно предложение, описывающее интригу конца главы"
     }
   ]
@@ -868,9 +865,7 @@ Requirements:
 
 【本次生成任务：接力推演】
 请紧密承接上面最后一章的情节，继续严密推演 第{{n}}章 到 第{{m}}章。
-1. 连续小高潮法则：维持每 3-5 章一个小高潮的节奏。
-2. 伏笔强制回收与释放：如果前面章节留下了危机，这里必须引爆或解决。
-3. 拒绝水文：每一章都必须有实质性进展。
+按本书题材与作者节奏安排事件、视角和情绪的变化。每章明确承接状态、事件因果与落点；悬念、留白、高点或阶段收束取决于章纲目标。
 
 【输出格式规定】
 ${CHAPTER_TITLE_RULES}
@@ -884,20 +879,16 @@ ${CHAPTER_TITLE_RULES}
       "title": "符合【章节命名规则】的标题",
       "purpose": "本章主角最想解决的一件事",
       "characters": ["本章互动的要人A", "要人B"],
-      "keyEvents": "具体发生了什么，金手指怎么运作的。100字左右",
+      "keyEvents": "写清人物、地点、行动、阻力、转折和结果",
       "suspenseHook": "结尾留的钩子",
-      "userGuidance": "【试炼】关卡名/颜色/大类/是否单人/结算公式与点数；【属性账】进=心识/体魄/力量/敏捷；出=心识/体魄/力量/敏捷；得=心识+X,体魄+Y,力量+Z,敏捷+W"
+      "userGuidance": "与本章有关的书内规则、事实、视角和需要延后披露的信息"
     }
   ]
 }
 
 要求：
 - 严格遵循上下文连贯，不要前后矛盾。
-- 每章必须输出 userGuidance，其中【属性账】的「进」必须等于上一章的「出」；无属性变化写「进=出，得=0」。
-- 月供抽取与破障代价只允许「心识」为负，且必须在“得”里注明“月供抽取”或“破障代价”；体魄/力量/敏捷不得为负。
-- 属性只能来自试炼结算、属性点卡、非食物天材地宝、文明遗物；食物只恢复体力与精神力。
-- 单属性到线即晋升大等级，禁止写「极境」「半步X级」「X级巅峰」「满编份额」「独吞」「劣质破障」「功法系数」。
-- 奖励点数必须按规则区公式计算，写出完成度/排名/首通/越级系数。
+- userGuidance 记录本章实际用到的规则和状态变化，无则留空；明确写出适用条件和例外。
 - 仅给出最终的 JSON 文本，不要解释。
 
 ★【作者节奏/风格指导（如有，最高优先级）】★：
@@ -919,9 +910,7 @@ Below is the preceding chapter summary (abridged to prevent losing sight of the 
 
 【This Generation Task: Relay Derivation】
 Pick up seamlessly from the last chapter's plot and rigorously derive Chapter {{n}} through Chapter {{m}}.
-1. Continuous Minor Climax Rule: Maintain the rhythm of one minor climax every 3–5 chapters.
-2. Foreshadowing Enforcement: If previous chapters left a crisis hanging, it must detonate or resolve here.
-3. No filler: Every chapter must have substantive progress.
+Continue the established cause and effect. Give each chapter a meaningful development and an ending suited to its purpose.
 
 【Output Format】
 Output each chapter strictly and exclusively in the following JSON array format:
@@ -933,7 +922,7 @@ Output each chapter strictly and exclusively in the following JSON array format:
       "title": "An engaging title",
       "purpose": "The one thing the protagonist most wants to resolve this chapter",
       "characters": ["Key person A interacting this chapter", "Person B"],
-      "keyEvents": "What specifically happened, how the golden finger operated. About 100 words",
+      "keyEvents": "写清人物、地点、行动、阻力、转折和结果",
       "suspenseHook": "The hook left at the end"
     }
   ]
@@ -961,9 +950,7 @@ Requirements:
 
 【Задание по генерации: ретрансляция】
 Плавно перенмите от сюжета последней главы и строго выведите Главы {{n}}–{{m}}.
-1. Правило непрерывных малых кульминаций: поддерживайте ритм одной малой кульминации каждые 3–5 глав.
-2. Обязательное раскрытие зацепок: если в предыдущих главах остался кризис — он должен здесь взорваться или разрешиться.
-3. Никакой воды: каждая глава должна содержать существенное развитие.
+Продолжайте причинно-следственную цепочку. Пусть каждая глава меняет ситуацию и завершается согласно замыслу автора.
 
 【Формат вывода】
 Выведите каждую главу строго и исключительно в следующем формате JSON-массива:
@@ -975,7 +962,7 @@ Requirements:
       "title": "Интересный заголовок",
       "purpose": "То, что герой хочет решить больше всего в этой главе",
       "characters": ["Ключевой персонаж A", "Персонаж B"],
-      "keyEvents": "Что конкретно произошло, как работал золотой палец. Примерно 100 слов",
+      "keyEvents": "写清人物、地点、行动、阻力、转折和结果",
       "suspenseHook": "Крючок, оставленный в конце"
     }
   ]
@@ -1015,7 +1002,7 @@ Requirements:
       anti_repetition: '最近数章开场与断章速览',
       future_blueprints: '后续章节蓝图（不可抢戏、不可提前消耗）',
       global_guidance: '全局写作要求与禁忌',
-      rulebook: '本书规则区（属性成长/精神力/伤势/结算判定）',
+      rulebook: '本书规则区',
       pacing_guidance: '节奏/风格指导（可选）',
     },
     content: `连载已经推进到 第 {{chapter_number}} 章（全书共 {{number_of_chapters}} 章）。这一章的蓝图是**开写前很早规划好的**，而前面若干章在实际落笔时往往已经深化或偏移了原计划。你的任务是：对照**已经真实写出来的内容**，把本章蓝图修正到可以直接执行的状态。
@@ -1092,9 +1079,10 @@ ${CHAPTER_TITLE_RULES}
     description: '生成小说第一章的完整正文',
     systemRole: '你是一位笔力精湛的顶尖网文小说家，擅长撰写引人入胜、让读者欲罢不能的商业网文正文。',
     variables: {
+      canon_context: '叙事一致性基线',
       architecture: '故事架构（故事前提+角色图谱+世界观+情节大纲）',
-      world_setting: '本书世界设定（含区域/试炼门/交易规则）',
-      rulebook: '本书规则区（属性成长/精神力/伤势/结算判定）',
+      world_setting: '本书世界设定',
+      rulebook: '本书规则区',
       chapter_info: '本章信息（JSON）',
       future_blueprints: '后续章节蓝图（防止剧情提前）',
       global_guidance: '全局写作要求',
@@ -1105,165 +1093,101 @@ ${CHAPTER_TITLE_RULES}
       style_reference: '作者文风指纹（可选，从样章提炼）',
       user_guidance: '作者本章微操指导（可选）',
     },
-    content: `请开始创作这本小说的第一章（破冰章）。
+    content: `按本章任务写正文。保留人物、物件、地点、事件因果与已建立的事实。仅使用本章允许的细节及披露范围。后续计划如有，仅用于避免提前兑现。结合场景需要留白、收束或续接，勿套用固定开场或结尾。篇幅目标 {{word_number}} 字，范围 {{word_number_min}}–{{word_number_max}} 字。
 
-【全书设定池】
+【叙事一致性基线】
+{{canon_context}}
+
+【故事架构】
 {{architecture}}
 
-【本书世界设定（含区域/试炼门/交易规则 · 优先级仅次于正典，与设定冲突时以本节为准）】
+【本书世界设定】
 {{world_setting}}
 
-【本书规则区（属性成长/精神力/伤势/结算判定 · 必须逐条遵循）】
+【本书规则区】
 {{rulebook}}
 
-【本章信息】
-{{chapter_info}}
-
-【后续章节大纲预告】（仅供了解后续剧情发力点，请绝对不要在本章提前写出后续内容！）
-{{future_blueprints}}
-
-【全局写作要求】
+【作者的本书写作要求】
 {{global_guidance}}
 
-【文风总纲（最高优先级，与其他条款冲突时以此为准）】
-1. 视角贴人：第三人称限知，只写主角看得见、听得见、摸得到、判断得出的东西；不替他解释世界，不写他不可能知道的信息。
-2. 一句一件事：平均句长 ≤26 字，短句（≤12 字）占 22% 以上；连续 3 句超过 30 字视为长句链，必须断开。
-3. 动作先于感受：先写手在做什么、脚踩在哪里、东西有没有坏，再写疼不疼、怕不怕；禁止先甩情绪词再补动作。
-4. 细节只留“会改变决定”的：水够不够、火会不会灭、伤口能不能走、对方会不会动手；不写氛围、不写装饰、不写参数表。
-5. 信息从人嘴里、纸上、系统里出来：规则、价格、方向由对白、告示、路牌、旧地图、旧单据、系统提示承担；叙述者一段最多两句概括。
-6. 情绪不命名：不写“他感到恐惧/绝望/愤怒”，写他握紧什么、退了几步、把哪句话咽回去。
-7. 比喻克制：≤2 处/千字，必须有可验证的物理参照；禁止成品比喻（像灌了铅、像刀割）。
-8. 数字克制：全章精确数值（含材料牌号、克数、升数、角度、卡路里）≤3 处，且每一处都必须影响决策；禁止“420 不锈钢”“六十度摆幅”“净重 150 克”式规格介绍。
-9. 段落有呼吸：单段 40–70 字，关键场景最多 90 字；一个长段后必须跟短段或独立对白；每 2–3 个叙述段插一个 20–60 字短段。
-10. 收在钩子上：段尾不总结、不升华、不哲理；最后一行留一个未完成的动作、一句没说完的话或一个刚出现的威胁。
+【本章任务和场景】
+{{chapter_info}}
 
-【节奏样例（照这个拍点写，不要照抄内容）】
-✗ 他在泥水里翻过身，背靠着一截半倒的断木坐下，胸膛剧烈起伏，冰凉的雨水顺着领口往里钻，带走皮肤上仅剩的体温。
-✓ 他翻过身。泥水没过手背。断木顶住后背，他靠上去，喘了四口气。雨从领口灌进来。冷。他把领子按紧，接着数包里的火柴。
-✗ 刀身是 420 不锈钢，净重一百五十克，刃口开六十度。
-✓ 刀不重，刃口卷了两处。砍到第三下，木柄开始晃。他换了个握法，继续砍。
-
-【网文"黄金第一章"创作法则】
-1. 开场即高能（黄金三秒）：绝不要用长篇大论介绍世界观。起笔第一句必须直接切入一个动作、一次高压审问、一场追杀或一个极具落差感的嘲讽现场。
-2. 巧妙引出金手指：在主角陷入困境的最深处，让金手指以一种让人期待的方式展现。
-3. 多动少静（动作与对话驱动）：绝不使用上帝视角的干瘪陈述句，全部改成"角色对话 + 神态描写 + 动作互动"。
-4. 规避毒点：严格避让全局写作要求与禁忌。
-5. ★独场例外（最高优先级）★：若【本章信息】或【本书世界设定】规定本章为"无其他角色"（独场、单人试炼、空场、无人区），可不遵循第 3 条的对话驱动，改用系统广播、机关反馈、环境音与内心独白推进节奏。严禁为了凑对话而自行添加路人、异族、尸体、血迹或旁观者。
-
-【文风要求（如有，请严格遵循）】
-{{writing_style}}
-
-【作者文风指纹】（下面是从作者样章中提炼的个人文风特征，请在遣词造句、句式长短、叙述节奏与叙事习惯上向其靠拢；若为空则忽略此项）
-{{style_reference}}`,
-    systemSuffix: `★【作者对本步骤的额外指导（如有，最高优先级）】★：
+【作者本章指令】
 {{user_guidance}}
 
-【具体生成要求】
-- ★体量硬指标（必须满足，不是参考值）★：本章正文不得少于 {{word_number_min}} 字，目标区间 {{word_number}}~{{word_number_max}} 字。输出前请自行估算全文字数；若不足下限，必须回到场景中继续把内容写足，达标后再输出，绝不允许提前收尾交差。
-- 达标的正确做法是把已有场景「写实」，而不是把情节「拉长」：补足具体动作、对白的潜台词与信息差、主角的即时判断、危险的可核查细节；不要把篇幅花在五感堆叠与环境抒情上。
-- 严禁用于凑字数的手段：旁白式设定科普、与本章目标无关的日常寒暄、把同一个信息点反复换句表达、提前挪用后续章节的情节。
-- 内容边界（与篇幅要求不冲突）：本章只推演【本章信息】规定的核心剧情，达成首章目标后即留悬念断章，绝不可提前泄露后续情节。
-- 格式要求：直接输出纯文本正文。禁止使用任何 Markdown 语法符号（如不要用 * 或 ** 或 # 等）。所有对话必须使用标准中文双引号，严禁使用剧本式的对话格式。
-- **面板与装备格式（硬指标）**：固定面板只有四类——属性（两行：姓名/等阶、四维）、装备（≤4 行：主手/护具/背包）、道具信息（≤3 行，一次一件）、技能（≤3 行，一次一个）；合计 ≤8 行/章。交易面板、区域等级、边界线、试炼门坐标一律不做固定面板，改走点开、人嘴、告示、路牌、旧地图。禁止在面板内加括号解释；结算不另开「【结算】」卡，只更新属性两行＋两句实物结果。装备只写主手/护具/背包/耐久/防御/已用上限，禁止写重量、体积、便携性（本书规则要求计负重时除外）。
-- **强制排版要求：【段落与段落之间必须保留一个空行作为分隔】。绝对不允许连续多行不留空行！**
-- **第 1 章开局（硬指标，仅全书第一章）**：按普通求生文开局——现实世界最后三分钟 → 全城公告 → 散点投放 → 坠落与落地 → 检查随身装备 → 属性面板两行 → 找水/找火/第一夜 → 钩子。不写系统目标、不写试炼门、不写交易面板、不写频道、不写老K式熟人；不得直接从雨林醒来，不得用旁白解释世界观，不得让系统弹教程或写“恭喜/欢迎”。
-- **系统信息（硬指标，仅全书第一章）**：落地只显示属性面板两行，不给任务、不给目标、不给坐标；第一章系统最多出现一次。前三个月系统不发任务、不给门和交易站位置。
-- **投放方式（硬指标，仅全书第一章）**：投放是散点撒落，每个落点单独随机，落地周围没有人。不得写旁边有人摔死、被拖走、呼救；死亡只在远处声音或后续痕迹里出现。
-- **聊天（硬指标，全书）**：本书没有好友、区域、世界、队伍频道，也没有聊天面板；不得写任何频道字段卡、好友数、搜索结果。交易面板第 38 章才第一次打开，第一章不写。
-- **段落节奏硬指标（手机竖屏 4 行≈70 字）：单段以 40–70 字为宜；关键场景（战斗、揭秘、情绪爆发）单段最多到 90 字，且一个长段之后必须紧跟一个短段或独立成段的对白，禁止连续出现两个长段；任何单段不得超过 120 字。**
-- **每 2–3 个叙述段之间，必须插入一个 20–60 字的短段或一句独立成段的对白，用来打破长段的压迫感。**
-- **场景切换、时间跳跃、视角转移时必须另起一段；一句对白、一个动作、一个心理闪念都可以单独成段，不必强行合并。**
-- **开篇起笔（硬指标）：第一段必须承接上一章结尾的动作、事件或对话往下写；禁止以伤情、天气、汗味、气味等环境句作为固定起手，禁止全章每章都用同一套开场模板。**
-- **身体状态（硬指标）：伤情与身体状态只在「发生变化」时写一次，部位+程度+体感最多一句；同一部位、同一程度的状态写过之后，后续章节未加重、未换部位时一律不再复述。除非章纲明确写了致伤事件，否则不写受伤过程和伤情变化。**
-- **伤势来源（硬指标）：伤口只允许出现在「战斗之后、试炼内遇袭、遭遇危险、现实遭遇埋伏、章纲指定致伤事件」之后。日常生活琐事（砸废铁、搬货、切菜、刮蹭、磕碰、摔倒、门夹）造成的伤一律不许写；「旧伤＋布条/纱布/渗血/抽痛」式的背景细节也不许写。本章没有致伤事件时，伤口数量必须为 0，身体状态只能写「无伤」「旧伤已愈」或不写。**
-- **伤口复述与疼痛写法（硬指标）**：同一处伤口全章最多提两次——受伤当场 1 次（写来源与功能损失），之后最多 1 次（写绕开它的动作或代价）。伤口外观（翻卷/凝固/渗血/结痂/被布条勒住）全章只写 1 次，之后不得再描伤口本身。疼痛词（钝痛/抽痛/刺痛/灼痛/酸胀/发麻/生疼/疼得）全章 ≤2 处。禁止三种句式：①动作触发式疼痛（「每一次/每回/每走一步/每抬一次手/只要…就…扯动/牵扯/传来…钝痛/抽痛/刺痛」）；②「伤口/创口被…勒住/裹住/扎紧」后再接疼；③用「皮肉/神经/甲床/骨膜」等解剖词当疼痛来源。疼只报一次，报「做不到什么」（抬不过肩、握不紧、跑起来左肩发空、喘气只到一半），之后写改法（换手、换肩、改握法、先迈好腿、把包挪到另一边）与代价（慢半拍、失手、被对手抢到空档）。每次想写疼，先问：这个疼改变了哪个动作或决定？改变不了就删。
-- **伤口功能化（硬指标）**：伤口的作用是改变动作与选择，不是提醒读者「他受伤了」。同一章不得用两个不同的疼法（钝痛/抽痛/刺痛）轮换，那等于同一句复述；也不得用「不由皱眉/倒吸一口凉气/脸色发白」替代疼。
-- **等阶写法（硬指标）**：人物实力写「未入流 / F 阶 / E 阶 / D 阶 / C 阶 / B 阶 / A 阶 / S 阶」；试炼门写「一级 / 二级 / 三级」；装备用品阶「T1–T7」。不写颜色门、颜色装备、卡牌等阶。
-- **入场口径（硬指标）**：试炼门没有准入、报名、审批、名单、配额、刷卡、投候室；走到门口推门即进，越级只警告一次。带什么、带多少以【全局写作要求】为准，进门不剥装备。
-- **可携带物（硬指标）**：能否随身带入、带什么、带多少，一律以【全局写作要求】的本书规则为准；没有该规则时不自行限制或增设寄存机制。食物、饮水、工具与药品只要在场景中出现，就必须保持连续（谁带的、怎么带、消耗多少），不得凭空出现或凭空消失。
-- **系统提示格式（硬指标）：系统提示必须独立成段，以【系统】开头，一次一句，一章 ≤2 次；不得写进人物对白，也不得加引号；不得扩展成多行字段卡。**
-- **反规则科普（硬指标）：不得整段解释入场规则、价格规则；规则只能通过动作、对白、单据、系统提示透露，一段最多两句。价格与估值必须带地点或参照（「在这个区」「在三棵榕交易站」「系统商城」），不得写成省略限定语的判断句。**
-- **开篇（仅全书第一章）：先用两三句给出世界、时代、地点与事件窗口，再落到人物；起句必须是具体事件或动作，禁止「今天是某某的成年礼」这类流水账起手，也禁止套用其他书的固定句式。非第一章忽略本条。**
-- **环境配额（硬指标）：按章纲每场「场景锁定」执行——同一大场景连续时不重复描写环境，沿用已写过的空间/气味/声音；小场景切换只用一句带过（如「整间屋子里安静得只能听见自己的呼吸声」）；配额为 0 的场次不写任何环境句。环境描写必须有功能，能不写就不写。**
-- **环境感官形容词（硬指标）：气味必须写出来源物件与位置（如「烧焦的胶皮贴在墙根」「铁皮桶里的雨水泡着烟头」），禁止只甩「焦糊味/铁锈味/腥臭味/土腥味/霉味/腐臭味/臭氧味/化工试剂味」这类固定名词；禁止「空气中弥漫着 X、Y、Z」「混杂着/交织着/夹杂着」「钻进鼻腔」「令人作呕」「沉甸甸压在胸口」「仿佛能拧出水」这套公式，禁止气味三连。废土滤镜词（阴冷、潮湿、斑驳、腐朽、破败、荒凉、死寂、灰败、狰狞、黏腻）全章合计不超过 2 次，且不得用来替人物写情绪（不写「灯光变暗＝他害怕」这种环境映射）。每章气味描写最多 2 处，同一场景不重复。**
-- **单人对白超过 80 字时分段：每段行首加左引号，仅最后一段收右引号，禁止一整屏连续独白。**
-- **术语复述：本章再次出现前文核心设定词（境界、道具、组织、规则）时，首次出现用一句话轻带解释，帮助隔章阅读的读者回忆，禁止只丢名词。**
-- **套路化描写（硬指标，零容忍，出现即违规）：摩挲食指骨节、瞳孔骤缩/缩成针尖、七窍/血线/血丝、后槽牙/牙龈、百丈、“轰”拟声、浑身/全身肌肉紧绷、五指紧扣/指节发白、牙关咬紧、火辣辣地疼、像灌满了铅、耳膜生疼、高频震荡的蜂鸣、翻江倒海——一律 0 次。句式套话同样 0 次：不是…而是…、与其说…不如说、这就够了/仅此而已、事实上/本质上/客观上、形容词三连、破折号抒情。比喻 ≤2 处/千字，破折号 ≤2 处/千字，感叹号 ≤3 个/章。**
-- **动作句法模板（硬指标，出现即违规）**：拟声句首「X的一声/一声X」每章 ≤1 次，声音必须写来源（金属撞石棱、铁钉入木、门轴刮地），禁止「啪的一声砸在…」；「动词＋得＋部位＋生疼/发麻/发僵」每章 ≤1 次；「整个人/浑身/全身」做总括主语每章 ≤2 次；「X感顺着Y」每章 ≤1 次；「带走体温/力气」「背靠着…坐下」「胸膛剧烈起伏」「顺着领口往里钻」一律 0 次；「顺手/反手/下意识/本能地」合计 ≤3 次。
-- **对话与信息载体（硬指标）**：有第二个人在场的章节，对话（含喊话、广播）占全章 8%–25%，且至少有 1 条规则/价格/方向由别人的嘴、告示牌、旧地图、旧单据给出，叙述者不得概括转述；该章至少 3 个可触摸的社会物件（价目牌、票据、绳索、砍刀、营火、饭盒）。独场章按「独场例外」处理，但至少保留 1 处人声载体（远处喊话、留字条、旧录音、林子里的人声）。
-- **句法节奏（硬指标）**：连续 3 句超过 30 字视为长句链，必须拆成动作短句；连续 3 段以「他/她」开头必须换主语、换段式或改成对白；每段最多 1 个比喻；对话单句 ≤25 字；禁止用「于是/然后/接着/随即/紧接着」串联动作，直接用句号断开。
-- **参数腔（硬指标，零容忍）**：材料牌号（420 不锈钢、T6 铝合金、60 度摆幅、净重 150 克、热值 1200 大卡之类）一律 0 次；全章精确数值（毫米/厘米/米/公里/克/公斤/升/毫升/度/大卡/百分比/秒）合计 ≤3 处，且每一处都必须服务于一个决定（还剩几根火柴、几公里、几小时）。器物与装备只写「能不能用、还能撑多久、坏了会怎样」，禁止规格介绍、禁止仪表读数式描写。
-- **状态转动作（硬指标）：任何情绪或体感必须落成“受力点＋动作对象＋可观察结果”，禁止只写状态词或总括（浑身/全身/四肢/整个人）。疼痛按轻/中/重三级写：轻改握法或重心，中动作中断并付代价，重失能并写出后果。同一具体动作全章 ≤2 次，不得用另一个套话替代套话。**
-- **描写节制（硬指标）：一个动作最多跟 1 句体感/环境描写；连续描写不超过 2 句，第 3 句必须回到动作、判断或信息。一段最多 1 个比喻；宁可删掉不硬凑。禁止书面生造词：坠腕/压肩/沁凉/滞涩/绵密/鼓胀。**
-- **数字复读（硬指标）：同一段里同一个数字只出现一次；第二次改约数（数十道/十几道/一片）。**
-- **卷末/终章或全书高潮章可放宽到目标字数的 1.2–1.5 倍（约 3000–4000 字），用于收束主线、回收伏笔；必须是有效内容，禁止注水复述。**
-- 结尾法则：在章节的最后一行留置一个强力钩子。
+【本书文风及词表】
+{{writing_style}}
 
-【AI 味反制——以下模式严禁出现】
-- 禁止段尾总结句（如“他知道，这一切才刚刚开始”、“命运的齿轮开始转动”）
-- 比喻（仿佛/犹如/宛如/好似/如同/像是）≤2 处/千字，且必须有可验证的物理参照；禁止成品比喻
-- 对话必须区分角色语气：不同角色的说话方式必须有辨识度
-- 禁止在结尾添加与正文无关的哲理感悟或旁白总结
+【本书文风参考】
+{{style_reference}}
 
-【写完自检（最后一道；输出前逐条核对，任一条不达标就重写对应段落，不得交差）】
-1. 字数：≥{{word_number_min}} 字。
-2. 句长：平均 ≤26 字；≤12 字的短句占 22% 以上；连续 3 句 >30 字即长句链，必须拆。
-3. 段首：不得连续 3 段以「他/她」开头；单段 40–70 字，关键场景最多 90 字，任何单段不超过 120 字。
-4. 拟声句首「X的一声/一声X」≤1 次，且必须写出声音来源（金属撞石棱、铁钉入木、门轴刮地）。
-5. 精确数值（毫米/厘米/米/公里/克/公斤/升/毫升/度/大卡/百分比/秒）合计 ≤3 处，且每处都改变一个决定；材料牌号与器物参数（420 不锈钢、T6 铝合金、净重、摆幅、热值、公差、口径、扭矩）0 次。
-6. 比喻（仿佛/犹如/宛如/好似/如同/像是）≤2 处/千字；段尾无总结句、无升华、无哲理。
-7. 引号：对话一律用中文双引号“”，不得出现英文直引号 " 或 '，不得写成「角色：台词」的剧本格式。
-8. 伤口：同一处伤口全章提及 ≤2 次；伤口外观只写 1 次；疼痛词 ≤2 处；无「每一次/每走一步…就…钝痛」「皮肉扯动神经」「疼得直抽气/倒吸凉气」句式；每次疼都改变了动作或决定。
-9. 面板：固定面板只有属性（≤2 次、每次 2 行）、装备（≤1 次、≤4 行）、道具（≤1 次、≤3 行）、技能（≤1 次、≤3 行），合计 ≤8 行；不得出现聊天/商城/频道/交易面板/区域等级/边界线状态卡；交易面板与商家私聊只做主观界面（点开、看见、决定）。
-10. 最后一行是钩子：一个未完成的动作、一句没说完的话，或一个刚出现的威胁。`,
+【后续计划（不得提前公开）】
+{{future_blueprints}}`,
+    systemSuffix: `只输出小说正文纯文本，保留段落分隔。`,
     contentLocalized: {
-      en: `Begin writing the first chapter (the hook chapter) of this novel.
+      en: `Write this chapter from its brief. Keep established facts, characters, objects, locations, and causal sequence. Use details and disclosures allowed for this chapter. Later plans only mark what must wait. Let the outline determine the opening and ending. Aim for {{word_number}} within {{word_number_min}}–{{word_number_max}}.
 
-【Full Novel Setting Pool】
+【Established continuity】
+{{canon_context}}
+
+【Story architecture】
 {{architecture}}
 
-【Novel World Setting (level cards & trial rules · second only to canon)】
+【World setting for this book】
 {{world_setting}}
 
-【This Chapter's Info】
-{{chapter_info}}
+【Rules for this book】
+{{rulebook}}
 
-【Future Chapter Outline Preview】(for awareness only — DO NOT write any future content in this chapter!)
-{{future_blueprints}}
-
-【Global Writing Requirements】
+【Author requirements for this book】
 {{global_guidance}}
 
-【Web Novel "Golden First Chapter" Creation Rules】
-1. Open with high energy (golden 3 seconds): Never use lengthy worldbuilding exposition. The opening sentence must dive straight into an action, a high-pressure interrogation, a chase, or a moment of sharp ironic contrast.
-2. Cleverly introduce the golden finger: At the protagonist's deepest point of desperation, reveal the golden finger in a way that builds anticipation.
-3. Motion over stillness (action and dialogue driven): Never use dry omniscient narration — replace everything with "character dialogue + body language + action interaction."
-4. Avoid prohibited elements: Strictly adhere to global writing requirements.
+【Chapter task and scenes】
+{{chapter_info}}
 
-【Writing Style Requirements (if any, follow strictly)】
-{{writing_style}}`,
-      ru: `Начните писать первую главу (зацепляющую главу) этого романа.
+【Author instructions for this chapter】
+{{user_guidance}}
 
-【Пул настроек романа】
+【Book voice and word choices】
+{{writing_style}}
+
+【Book style reference】
+{{style_reference}}
+
+【Later plans (keep undisclosed here)】
+{{future_blueprints}}`,
+      ru: `Напишите главу по заданию. Сохраняйте факты, персонажей, предметы, места и причинную связь. Используйте сведения, раскрытие которых разрешено в этой главе. Позднейший план отмечает то, что пока раскрывать рано. Начало и конец определяются планом. Объём около {{word_number}}, диапазон {{word_number_min}}–{{word_number_max}}.
+
+【Установленные факты и последовательность】
+{{canon_context}}
+
+【План романа】
 {{architecture}}
 
-【Информация об этой главе】
-{{chapter_info}}
+【Мир этой книги】
+{{world_setting}}
 
-【Предварительный просмотр конспектов будущих глав】(только для ознакомления — НЕ пишите ничего из будущего в этой главе!)
-{{future_blueprints}}
+【Правила этой книги】
+{{rulebook}}
 
-【Глобальные требования к написанию】
+【Требования автора для этой книги】
 {{global_guidance}}
 
-【Правила создания «Золотой первой главы» веб-романа】
-1. Откройте с высокой энергией (золотые 3 секунды): никогда не используйте пространные описания мира. Первое предложение должно сразу погрузить в действие, допрос под давлением, погоню или момент острого иронического контраста.
-2. Изящно представьте золотой палец: в самой глубокой точке отчаяния героя покажите золотой палец так, чтобы это создало ожидание.
-3. Движение вместо статики (через действия и диалоги): никогда не используйте сухое всеведущее повествование — замените всё на «диалоги персонажей + язык тела + действия».
-4. Избегайте запрещённых элементов: строго следуйте глобальным требованиям.
+【Задача и сцены главы】
+{{chapter_info}}
 
-【Требования к стилю (если есть, строго соблюдайте)】
-{{writing_style}}`
+【Указания автора для этой главы】
+{{user_guidance}}
+
+【Стиль книги и выбор слов】
+{{writing_style}}
+
+【Образец стиля книги】
+{{style_reference}}
+
+【Позднейший план (пока не раскрывать)】
+{{future_blueprints}}`
     },
     systemRoleLocalized: {
       en: 'You are a masterful web novel author, skilled at writing gripping, page-turning commercial fiction.',
@@ -1283,8 +1207,8 @@ ${CHAPTER_TITLE_RULES}
       short_summary: '近期三章简要',
       previous_ending: '上章结尾800字',
       chapter_info: '本章蓝图信息（JSON）',
-      world_setting: '本书世界设定（含区域/试炼门/交易规则）',
-      rulebook: '本书规则区（属性成长/精神力/伤势/结算判定）',
+      world_setting: '本书世界设定',
+      rulebook: '本书规则区',
       future_blueprints: '后续章节蓝图（防止剧情提前）',
       user_guidance: '作者本章微操指导（可选）',
       filtered_context: '知识库检索结果',
@@ -1298,176 +1222,164 @@ ${CHAPTER_TITLE_RULES}
       anti_repetition: '近期章节开场/断章速览（可选，用于反雷同）',
       character_voices: '出场角色说话风格（可选）',
     },
-    content: `你正在连载写作最新章节。
+    content: `按本章任务写正文。保留人物、物件、地点、事件因果与已建立的事实。仅使用本章允许的细节及披露范围。后续计划如有，仅用于避免提前兑现。结合场景需要留白、收束或续接，勿套用固定开场或结尾。篇幅目标 {{word_number}} 字，范围 {{word_number_min}}–{{word_number_max}} 字。
 
-【★★★ 叙事一致性 Canon 上下文（必须严格遵循 · 优先级最高）★★★】
+【叙事一致性基线】
 {{canon_context}}
 
-【本书世界设定（含区域/试炼门/交易规则 · 优先级仅次于正典，与设定冲突时以本节为准）】
-{{world_setting}}
+【已发生的剧情】
+{{global_summary}}
 
-【本书规则区（属性成长/精神力/伤势/结算判定 · 必须逐条遵循）】
-{{rulebook}}
+【人物状态】
+{{character_states}}
 
-【剧情记忆库与前置断点上下文】
-- [全局剧情进展]：{{global_summary}}
-- [角色状态监控]：{{character_states}}
-- [出场角色说话风格]（对白须贴合各自口癖，不同角色说话方式要有辨识度）：{{character_voices}}
-- [近期三章简要]：{{short_summary}}
-★【上一章结尾最后一小段（极其关键，起笔必须无缝衔接）】★：
+【近章摘要】
+{{short_summary}}
+
+【前一章结尾】
 {{previous_ending}}
 
-【本章写作方向与核心任务】
-{{chapter_info}}
-
-【后续章节大纲预告】（仅供了解后续剧情发力点，请绝对不要在本章提前写出后续内容！）
-{{future_blueprints}}
-
-【知识库资料（如有）】
+【相关资料】
 {{filtered_context}}
 
-【未回收伏笔清单】（下列伏笔尚未回收：到期的应在本章自然回收，未到期的可适度呼应或推进，切勿遗忘，也不要强行提前收束）
+【未解伏笔】
 {{foreshadowing}}
 
-【近期章节开场/断章速览——反雷同参考】（本章务必与下列章节在"开场方式、场景切入、过渡与断章手法"上明显区分，严禁套用相同的起笔句式、转场模板或断章桥段）
+【角色说话方式】
+{{character_voices}}
+
+【近章表达参考】
 {{anti_repetition}}
 
-【网文连载更新核心法则】
-1. 无缝衔接断句：你的第一段必须自然、丝滑地接续上一章结尾，绝不允许出现场景瞬移或突兀的视角跳跃。
-2. 动作与神态驱动：用动态的描写推动剧情，不要写"他们聊了很久"，用拔剑声、茶水滴落声、瞳孔的骤缩来代替。
-3. 落实本章核心冲突：用 {{word_number}}~{{word_number_max}} 字的篇幅，踏踏实实地推演完本章目标，每个情节节拍都要落到具体的动作与对白上写足，拒绝平淡流水账，更不许写成提纲式的跳跃概述。
-4. 悬念断章大法：全章的最后一段，必须卡在一个剧情的小高潮点或突发变故上。
-5. 底线铁律：严禁碰触【全局写作要求与禁忌】：{{global_guidance}}。
-6. ★独场例外（最高优先级）★：若本章蓝图或【本书世界设定】规定为"无其他角色"（独场、单人试炼、空场、无人区），可不遵循第 2 条的动作/对话驱动，改用系统广播、机关反馈、环境音与内心独白推进节奏。严禁为了凑对白自行添加路人、异族、尸体、血迹或旁观者。
-
-【文风要求（如有，请严格遵循）】
-{{writing_style}}
-
-【作者文风指纹】（下面是从作者样章中提炼的个人文风特征，请在遣词造句、句式长短、叙述节奏与叙事习惯上向其靠拢；若为空则忽略此项）
-{{style_reference}}`,
-    systemSuffix: `★【作者对本步骤的额外指导（如有，最高优先级）】★：
-{{user_guidance}}
-
-【输出格式】
-- ★体量硬指标（必须满足，不是参考值）★：本章正文不得少于 {{word_number_min}} 字，目标区间 {{word_number}}~{{word_number_max}} 字。输出前请自行估算全文字数；若不足下限，必须回到场景中继续把内容写足，达标后再输出，绝不允许提前收尾交差。
-- 达标的正确做法是把已有场景「写实」，而不是把情节「拉长」：补足具体动作、对白的潜台词与信息差、主角的即时判断、危险的可核查细节；不要把篇幅花在五感堆叠与环境抒情上。
-- 严禁用于凑字数的手段：旁白式设定科普、与本章目标无关的日常寒暄、把同一个信息点反复换句表达、提前挪用后续大纲的情节。
-- 内容边界（与篇幅要求不冲突）：本章只推演【本章信息】规定的核心冲突，达成目标即断章，绝不可擅自拓展后续大纲的情节。
-- 仅输出纯文本正文！绝对不要在开头写"第x章 正文如下"。
-- 强制要求纯文本，禁止使用任何 Markdown 语法符号。所有对话必使用双引号，严禁剧本式格式。
-- **面板与装备格式（硬指标）**：固定面板只有四类——属性（两行：姓名/等阶、四维）、装备（≤4 行：主手/护具/背包）、道具信息（≤3 行，一次一件）、技能（≤3 行，一次一个）；合计 ≤8 行/章。交易面板、区域等级、边界线、试炼门坐标一律不做固定面板，改走点开、人嘴、告示、路牌、旧地图。禁止在面板内加括号解释；结算不另开「【结算】」卡，只更新属性两行＋两句实物结果。装备只写主手/护具/背包/耐久/防御/已用上限，禁止写重量、体积、便携性（本书规则要求计负重时除外）。
-- **强制排版要求：【段落与段落之间必须毫无例外地保留一个空行作为分隔】。禁止将多个段落紧凑拼凑成一大块！**
-- **主观界面（硬指标）**：交易面板与商家私聊只写角色点开、看见、问价、决定；只留会改变决定的信息（库存、价格、预留、方向、天气）。不得排成「【系统商城｜未接入】」这类字段卡，不得写税率、信用分、拍卖倒计时、在线人数。没有好友、区域、世界、队伍频道；任何频道字段卡都是错误。
-- **世界态势（硬指标）**：试炼门位置、区域等级、边界线、交易站位置只走告示、路牌、旧地图、旧单据、尸体、兽群异常、人的嘴；每章最多新增 1 条，不 recap、不倒豆子。
-- **段落节奏硬指标（手机竖屏 4 行≈70 字）：单段以 40–70 字为宜；关键场景（战斗、揭秘、情绪爆发）单段最多到 90 字，且一个长段之后必须紧跟一个短段或独立成段的对白，禁止连续出现两个长段；任何单段不得超过 120 字。**
-- **每 2–3 个叙述段之间，必须插入一个 20–60 字的短段或一句独立成段的对白，用来打破长段的压迫感。**
-- **场景切换、时间跳跃、视角转移时必须另起一段；一句对白、一个动作、一个心理闪念都可以单独成段，不必强行合并。**
-- **开篇起笔（硬指标）：第一段必须承接上一章结尾的动作、事件或对话往下写；禁止以伤情、天气、汗味、气味等环境句作为固定起手，禁止全章每章都用同一套开场模板。**
-- **身体状态（硬指标）：伤情与身体状态只在「发生变化」时写一次，部位+程度+体感最多一句；同一部位、同一程度的状态写过之后，后续章节未加重、未换部位时一律不再复述。除非章纲明确写了致伤事件，否则不写受伤过程和伤情变化。**
-- **伤势来源（硬指标）：伤口只允许出现在「战斗之后、试炼内遇袭、遭遇危险、现实遭遇埋伏、章纲指定致伤事件」之后。日常生活琐事（砸废铁、搬货、切菜、刮蹭、磕碰、摔倒、门夹）造成的伤一律不许写；「旧伤＋布条/纱布/渗血/抽痛」式的背景细节也不许写。本章没有致伤事件时，伤口数量必须为 0，身体状态只能写「无伤」「旧伤已愈」或不写。**
-- **伤口复述与疼痛写法（硬指标）**：同一处伤口全章最多提两次——受伤当场 1 次（写来源与功能损失），之后最多 1 次（写绕开它的动作或代价）。伤口外观（翻卷/凝固/渗血/结痂/被布条勒住）全章只写 1 次，之后不得再描伤口本身。疼痛词（钝痛/抽痛/刺痛/灼痛/酸胀/发麻/生疼/疼得）全章 ≤2 处。禁止三种句式：①动作触发式疼痛（「每一次/每回/每走一步/每抬一次手/只要…就…扯动/牵扯/传来…钝痛/抽痛/刺痛」）；②「伤口/创口被…勒住/裹住/扎紧」后再接疼；③用「皮肉/神经/甲床/骨膜」等解剖词当疼痛来源。疼只报一次，报「做不到什么」（抬不过肩、握不紧、跑起来左肩发空、喘气只到一半），之后写改法（换手、换肩、改握法、先迈好腿、把包挪到另一边）与代价（慢半拍、失手、被对手抢到空档）。每次想写疼，先问：这个疼改变了哪个动作或决定？改变不了就删。
-- **伤口功能化（硬指标）**：伤口的作用是改变动作与选择，不是提醒读者「他受伤了」。同一章不得用两个不同的疼法（钝痛/抽痛/刺痛）轮换，那等于同一句复述；也不得用「不由皱眉/倒吸一口凉气/脸色发白」替代疼。
-- **等阶写法（硬指标）**：人物实力写「未入流 / F 阶 / E 阶 / D 阶 / C 阶 / B 阶 / A 阶 / S 阶」；试炼门写「一级 / 二级 / 三级」；装备用品阶「T1–T7」。不写颜色门、颜色装备、卡牌等阶。
-- **入场口径（硬指标）**：试炼门没有准入、报名、审批、名单、配额、刷卡、投候室；走到门口推门即进，越级只警告一次。带什么、带多少以【全局写作要求】为准，进门不剥装备。
-- **可携带物（硬指标）**：能否随身带入、带什么、带多少，一律以【全局写作要求】的本书规则为准；没有该规则时不自行限制或增设寄存机制。食物、饮水、工具与药品只要在场景中出现，就必须保持连续（谁带的、怎么带、消耗多少），不得凭空出现或凭空消失。
-- **系统提示格式（硬指标）：系统提示必须独立成段，以【系统】开头，一次一句，一章 ≤2 次；不得写进人物对白，也不得加引号；不得扩展成多行字段卡。**
-- **反规则科普（硬指标）：不得整段解释入场规则、价格规则；规则只能通过动作、对白、单据、系统提示透露，一段最多两句。价格与估值必须带地点或参照（「在这个区」「在三棵榕交易站」「系统商城」），不得写成省略限定语的判断句。**
-- **开篇（仅全书第一章）：先用两三句给出世界、时代、地点与事件窗口，再落到人物；起句必须是具体事件或动作，禁止「今天是某某的成年礼」这类流水账起手，也禁止套用其他书的固定句式。非第一章忽略本条。**
-- **环境配额（硬指标）：按章纲每场「场景锁定」执行——同一大场景连续时不重复描写环境，沿用已写过的空间/气味/声音；小场景切换只用一句带过（如「整间屋子里安静得只能听见自己的呼吸声」）；配额为 0 的场次不写任何环境句。环境描写必须有功能，能不写就不写。**
-- **环境感官形容词（硬指标）：气味必须写出来源物件与位置（如「烧焦的胶皮贴在墙根」「铁皮桶里的雨水泡着烟头」），禁止只甩「焦糊味/铁锈味/腥臭味/土腥味/霉味/腐臭味/臭氧味/化工试剂味」这类固定名词；禁止「空气中弥漫着 X、Y、Z」「混杂着/交织着/夹杂着」「钻进鼻腔」「令人作呕」「沉甸甸压在胸口」「仿佛能拧出水」这套公式，禁止气味三连。废土滤镜词（阴冷、潮湿、斑驳、腐朽、破败、荒凉、死寂、灰败、狰狞、黏腻）全章合计不超过 2 次，且不得用来替人物写情绪（不写「灯光变暗＝他害怕」这种环境映射）。每章气味描写最多 2 处，同一场景不重复。**
-- **单人对白超过 80 字时分段：每段行首加左引号，仅最后一段收右引号，禁止一整屏连续独白。**
-- **术语复述：本章再次出现前文核心设定词（境界、道具、组织、规则）时，首次出现用一句话轻带解释，帮助隔章阅读的读者回忆，禁止只丢名词。**
-- **套路化描写（硬指标，零容忍，出现即违规）：摩挲食指骨节、瞳孔骤缩/缩成针尖、七窍/血线/血丝、后槽牙/牙龈、百丈、“轰”拟声、浑身/全身肌肉紧绷、五指紧扣/指节发白、牙关咬紧、火辣辣地疼、像灌满了铅、耳膜生疼、高频震荡的蜂鸣、翻江倒海——一律 0 次。句式套话同样 0 次：不是…而是…、与其说…不如说、这就够了/仅此而已、事实上/本质上/客观上、形容词三连、破折号抒情。比喻 ≤2 处/千字，破折号 ≤2 处/千字，感叹号 ≤3 个/章。**
-- **动作句法模板（硬指标，出现即违规）**：拟声句首「X的一声/一声X」每章 ≤1 次，声音必须写来源（金属撞石棱、铁钉入木、门轴刮地），禁止「啪的一声砸在…」；「动词＋得＋部位＋生疼/发麻/发僵」每章 ≤1 次；「整个人/浑身/全身」做总括主语每章 ≤2 次；「X感顺着Y」每章 ≤1 次；「带走体温/力气」「背靠着…坐下」「胸膛剧烈起伏」「顺着领口往里钻」一律 0 次；「顺手/反手/下意识/本能地」合计 ≤3 次。
-- **对话与信息载体（硬指标）**：有第二个人在场的章节，对话（含喊话、广播）占全章 8%–25%，且至少有 1 条规则/价格/方向由别人的嘴、告示牌、旧地图、旧单据给出，叙述者不得概括转述；该章至少 3 个可触摸的社会物件（价目牌、票据、绳索、砍刀、营火、饭盒）。独场章按「独场例外」处理，但至少保留 1 处人声载体（远处喊话、留字条、旧录音、林子里的人声）。
-- **句法节奏（硬指标）**：连续 3 句超过 30 字视为长句链，必须拆成动作短句；连续 3 段以「他/她」开头必须换主语、换段式或改成对白；每段最多 1 个比喻；对话单句 ≤25 字；禁止用「于是/然后/接着/随即/紧接着」串联动作，直接用句号断开。
-- **参数腔（硬指标，零容忍）**：材料牌号（420 不锈钢、T6 铝合金、60 度摆幅、净重 150 克、热值 1200 大卡之类）一律 0 次；全章精确数值（毫米/厘米/米/公里/克/公斤/升/毫升/度/大卡/百分比/秒）合计 ≤3 处，且每一处都必须服务于一个决定（还剩几根火柴、几公里、几小时）。器物与装备只写「能不能用、还能撑多久、坏了会怎样」，禁止规格介绍、禁止仪表读数式描写。
-- **状态转动作（硬指标）：任何情绪或体感必须落成“受力点＋动作对象＋可观察结果”，禁止只写状态词或总括（浑身/全身/四肢/整个人）。疼痛按轻/中/重三级写：轻改握法或重心，中动作中断并付代价，重失能并写出后果。同一具体动作全章 ≤2 次，不得用另一个套话替代套话。**
-- **描写节制（硬指标）：一个动作最多跟 1 句体感/环境描写；连续描写不超过 2 句，第 3 句必须回到动作、判断或信息。一段最多 1 个比喻；宁可删掉不硬凑。禁止书面生造词：坠腕/压肩/沁凉/滞涩/绵密/鼓胀。**
-- **数字复读（硬指标）：同一段里同一个数字只出现一次；第二次改约数（数十道/十几道/一片）。**
-- **卷末/终章或全书高潮章可放宽到目标字数的 1.2–1.5 倍（约 3000–4000 字），用于收束主线、回收伏笔；必须是有效内容，禁止注水复述。**
-
-【AI 味反制——以下模式严禁出现】
-- 禁止段尾总结句（如"他知道，这一切才刚刚开始"、"命运的齿轮开始转动"）
-- "仿佛"、"犹如"、"宛如"全章合计不超过3次
-- 对话必须区分角色语气：不同角色的说话方式必须有辨识度
-- 禁止在结尾添加与正文无关的哲理感悟或旁白总结
-
-【写完自检（最后一道；输出前逐条核对，任一条不达标就重写对应段落，不得交差）】
-1. 字数：≥{{word_number_min}} 字。
-2. 句长：平均 ≤26 字；≤12 字的短句占 22% 以上；连续 3 句 >30 字即长句链，必须拆。
-3. 段首：不得连续 3 段以「他/她」开头；单段 40–70 字，关键场景最多 90 字，任何单段不超过 120 字。
-4. 拟声句首「X的一声/一声X」≤1 次，且必须写出声音来源（金属撞石棱、铁钉入木、门轴刮地）。
-5. 精确数值（毫米/厘米/米/公里/克/公斤/升/毫升/度/大卡/百分比/秒）合计 ≤3 处，且每处都改变一个决定；材料牌号与器物参数（420 不锈钢、T6 铝合金、净重、摆幅、热值、公差、口径、扭矩）0 次。
-6. 比喻（仿佛/犹如/宛如/好似/如同/像是）≤2 处/千字；段尾无总结句、无升华、无哲理。
-7. 引号：对话一律用中文双引号“”，不得出现英文直引号 " 或 '，不得写成「角色：台词」的剧本格式。
-8. 伤口：同一处伤口全章提及 ≤2 次；伤口外观只写 1 次；疼痛词 ≤2 处；无「每一次/每走一步…就…钝痛」「皮肉扯动神经」「疼得直抽气/倒吸凉气」句式；每次疼都改变了动作或决定。
-9. 面板：固定面板只有属性（≤2 次、每次 2 行）、装备（≤1 次、≤4 行）、道具（≤1 次、≤3 行）、技能（≤1 次、≤3 行），合计 ≤8 行；不得出现聊天/商城/频道/交易面板/区域等级/边界线状态卡；交易面板与商家私聊只做主观界面（点开、看见、决定）。
-10. 最后一行是钩子：一个未完成的动作、一句没说完的话，或一个刚出现的威胁。`,
-    contentLocalized: {
-      en: `You are continuing serialization with the latest chapter.
-
-【★★★ Narrative Consistency Canon Context (MUST follow strictly · HIGHEST PRIORITY) ★★★】
-{{canon_context}}
-
-【Novel World Setting (level cards & trial rules · second only to canon)】
+【本书世界设定】
 {{world_setting}}
 
-【Plot Memory Bank & Prior Breakpoint Context】
-- [Global plot progress]: {{global_summary}}
-- [Character state monitoring]: {{character_states}}
-- [Recent three chapters brief]: {{short_summary}}
-★【Last paragraph of the previous chapter (CRITICAL — opening must connect seamlessly)】★:
-{{previous_ending}}
+【本书规则区】
+{{rulebook}}
 
-【This Chapter's Writing Direction & Core Task】
+【作者的本书写作要求】
+{{global_guidance}}
+
+【本章任务和场景】
 {{chapter_info}}
 
-【Future Chapter Outline Preview】(for awareness only — DO NOT write any future content in this chapter!)
-{{future_blueprints}}
+【作者本章指令】
+{{user_guidance}}
 
-【Knowledge Base Materials (if any)】
-{{filtered_context}}
+【本书文风及词表】
+{{writing_style}}
 
-【Core Serialization Update Rules】
-1. Seamless sentence bridging: Your first paragraph must naturally and smoothly continue from the previous chapter's ending — absolutely no scene jumps or abrupt POV shifts.
-2. Action and body language driven: Use dynamic descriptions to push the plot. Don't write "they talked for a long time" — use the sound of a sword drawn, tea dripping, pupils contracting.
-3. Execute this chapter's core conflict: In approximately {{word_number}} words, thoroughly play out this chapter's objective — no bland diary entries.
-4. Suspense cliffhanger technique: The final paragraph must land on a minor climax or sudden twist.
-5. Iron-bottom rule: Never violate [Global Writing Requirements]: {{global_guidance}}.
+【本书文风参考】
+{{style_reference}}
 
-【Writing Style Requirements (if any, follow strictly)】
-{{writing_style}}`,
-      ru: `Вы продолжаете сериал сlatest главой.
+【后续计划（不得提前公开）】
+{{future_blueprints}}`,
+    systemSuffix: `只输出小说正文纯文本，保留段落分隔。`,
+    contentLocalized: {
+      en: `Write this chapter from its brief. Keep established facts, characters, objects, locations, and causal sequence. Use details and disclosures allowed for this chapter. Later plans only mark what must wait. Let the outline determine the opening and ending. Aim for {{word_number}} within {{word_number_min}}–{{word_number_max}}.
 
-【★★★ Контекст канона нарративной согласованности (СТРОГО соблюдать · ВЫСШИЙ ПРИОРИТЕТ) ★★★】
+【Established continuity】
 {{canon_context}}
 
-【Банк памяти сюжета и контекст предыдущей точки разрыва】
-- [Глобальный прогресс сюжета]: {{global_summary}}
-- [Мониторинг состояния персонажей]: {{character_states}}
-- [Краткое содержание последних трёх глав]: {{short_summary}}
-★【Последний абзац предыдущей главы (КРИТИЧНО — начало должно бесшовно продолжать)】★:
+【Established plot】
+{{global_summary}}
+
+【Character states】
+{{character_states}}
+
+【Recent summary】
+{{short_summary}}
+
+【Previous ending】
 {{previous_ending}}
 
-【Направление написания этой главы и основная задача】
-{{chapter_info}}
-
-【Предварительный просмотр конспектов будущих глав】(только для ознакомления — НЕ пишите ничего из будущего в этой главе!)
-{{future_blueprints}}
-
-【Материалы из базы знаний (если есть)】
+【Relevant material】
 {{filtered_context}}
 
-【Основные правила обновления сериала】
-1. Бесшовное соединение предложений: ваш первый абзац должен естественно и плавно продолжать концовку предыдущей главы — абсолютно никаких скачков сцены или резких переключений точки зрения.
-2. Через действия и язык тела: используйте динамичные описания для продвижения сюжета. Не пишите «они долго разговаривали» — используйте звук вынутого меча, капающий чай, резкое сужение зрачков.
-3. Выполните основной конфликт этой главы: в объёме примерно {{word_number}} слов тщательно разыграйте цель этой главы — никаких скучных дневниковых записей.
-4. Техника интриги: последний абзац должен завершиться малой кульминацией или внезапным поворотом.
-5. Железное правило: никогда не нарушайте [Глобальные требования к написанию]: {{global_guidance}}.
+【Open threads】
+{{foreshadowing}}
 
-【Требования к стилю (если есть, строго соблюдайте)】
-{{writing_style}}`
+【Character voices】
+{{character_voices}}
+
+【Recent expression reference】
+{{anti_repetition}}
+
+【World setting for this book】
+{{world_setting}}
+
+【Rules for this book】
+{{rulebook}}
+
+【Author requirements for this book】
+{{global_guidance}}
+
+【Chapter task and scenes】
+{{chapter_info}}
+
+【Author instructions for this chapter】
+{{user_guidance}}
+
+【Book voice and word choices】
+{{writing_style}}
+
+【Book style reference】
+{{style_reference}}
+
+【Later plans (keep undisclosed here)】
+{{future_blueprints}}`,
+      ru: `Напишите главу по заданию. Сохраняйте факты, персонажей, предметы, места и причинную связь. Используйте сведения, раскрытие которых разрешено в этой главе. Позднейший план отмечает то, что пока раскрывать рано. Начало и конец определяются планом. Объём около {{word_number}}, диапазон {{word_number_min}}–{{word_number_max}}.
+
+【Установленные факты и последовательность】
+{{canon_context}}
+
+【Предшествующие события】
+{{global_summary}}
+
+【Состояния персонажей】
+{{character_states}}
+
+【Резюме недавних глав】
+{{short_summary}}
+
+【Финал предыдущей главы】
+{{previous_ending}}
+
+【Материалы главы】
+{{filtered_context}}
+
+【Неразрешённые линии】
+{{foreshadowing}}
+
+【Речь персонажей】
+{{character_voices}}
+
+【Речь в недавних главах】
+{{anti_repetition}}
+
+【Мир этой книги】
+{{world_setting}}
+
+【Правила этой книги】
+{{rulebook}}
+
+【Требования автора для этой книги】
+{{global_guidance}}
+
+【Задача и сцены главы】
+{{chapter_info}}
+
+【Указания автора для этой главы】
+{{user_guidance}}
+
+【Стиль книги и выбор слов】
+{{writing_style}}
+
+【Образец стиля книги】
+{{style_reference}}
+
+【Позднейший план (пока не раскрывать)】
+{{future_blueprints}}`
     },
     systemRoleLocalized: {
       en: 'You are a masterful web novel author, skilled at writing gripping, page-turning commercial fiction.',
@@ -1486,7 +1398,7 @@ ${CHAPTER_TITLE_RULES}
     systemRole: '你是一位功力深厚的文学编辑，擅长将普通文稿精修为白金品质力作。',
     variables: {
       canon_context: '【强制】叙事一致性 Canon Context（精修时绝不可破坏的事实基线）',
-      rulebook: '本书规则区（属性成长/精神力/伤势/结算判定）',
+      rulebook: '本书规则区',
       draft_content: '章节草稿内容',
       chapter_info: '章节信息',
       global_guidance: '写作要求',
@@ -1503,7 +1415,7 @@ ${CHAPTER_TITLE_RULES}
 【★★★ 叙事一致性 Canon 上下文（精修时绝不可破坏的事实基线）★★★】
 {{canon_context}}
 
-【本书规则区（属性成长/精神力/伤势/结算判定 · 精修不得违反）】
+【本书规则区（精修须遵循）】
 {{rulebook}}
 
 【剧情上下文】
@@ -1514,16 +1426,7 @@ ${CHAPTER_TITLE_RULES}
 {{chapter_info}}
 
 【精修要求】
-1. 画面感（Sense of Presence）：只在动作或信息需要时补 1 句可核查的感官细节，优先写动作结果与危险信息；禁止五感堆叠，禁止为了"有画面"硬加比喻。
-2. 设定咬合：巧妙地将金手指的使用细节融入战斗或博弈中，体现主角的差异化优势。
-3. 情绪张力：强化反派的压迫感与主角的回击力度。遵循"欲扬先抑"法则，但在高潮处必须给足爽感。
-4. 词汇升级：使用更精准、更具镜头感的动作词汇。用动作和细节来展示情绪（Show, Don't Tell）。
-5. 钩子与节奏：检查结尾处是否有强力钩子（Hook），确保读者有强烈的追读欲望。
-6. 篇幅底线：精修以"修掉问题"为目标，不以扩写为目标。精修后字数不得低于 {{word_number_min}} 字，上限 {{word_number_max}} 字；删除套话、体感堆叠、数字复读后不需要补回，只有信息缺失时才补具体动作或判断，不得为凑字数增肥。
-7. 反注水（约束手段，不约束长度）：禁止靠说教式科普、无关寒暄、重复表述同一信息点来充数；也禁止增补原稿没有的新剧情。
-8. 套路化描写零容忍（出现即删）：摩挲食指骨节/瞳孔骤缩/七窍血线/后槽牙/百丈/轰/浑身肌肉紧绷/五指紧扣/牙关咬紧/火辣辣地疼/像灌满了铅/耳膜生疼/蜂鸣/翻江倒海，一律改成“受力点＋动作对象＋可观察结果”的具体动作；疼痛按轻改握法、中动作中断、重失能三级写。
-9. 数字复读：同一段里同一个数字只出现一次，第二次改约数（数十道/十几道/一片）。
-10. 面板分层：固定面板只保留属性（两行：姓名/等阶、四维）、装备（≤4 行）、道具信息（≤3 行，一次一件）、技能（≤3 行，一次一个），合计 ≤8 行/章；交易面板、区域等级、边界线、门坐标不得写成「【…｜…】」状态卡，只保留角色点开、看见、决定的叙述。原稿若把状态卡写成正文，按此改写，不得新增教程。
+保持事实、因果、视角、感情走向和作者本书文风。修复具体的语义、衔接、节奏或措辞问题。句段长短和描写密度服从场景。篇幅在 {{word_number_min}}–{{word_number_max}} 字之间，以 {{word_number}} 字为参照。避免为补字重复信息。
 
 【全局写作禁忌】
 {{global_guidance}}
@@ -1533,20 +1436,10 @@ ${CHAPTER_TITLE_RULES}
 
 【文风要求（如有，精修时严格向此风格靠拢）】
 {{writing_style}}`,
-    systemSuffix: `★【作者对本步骤的额外指导（如有，最高优先级）】★：
+    systemSuffix: `【作者本次修订指令】
 {{user_refine_prompt}}
 
-请直接输出精修后的全文章节内容。强制要求纯文本，禁止使用任何 Markdown 语法符号，严禁剧本式对话。【严禁】任何开场白或解释文字。
-**【强制排版底线】：段落与段落之间必须保留一个空行作为分隔，绝不允许不留空行的连续长段落。单段控制在 40–70 字（手机竖屏 3–4 行），超过 90 字的段落必须按语义拆开；不得把多段合并成一大块。**
-
-**【精修完成自检（最后一道，逐条核对）】**
-- 精修后字数不得低于本章下限；不为凑字数增肥，也不得净删超过 10%。
-- 平均句长 ≤26 字；≤12 字的短句 ≥22%；连续 3 句 >30 字必须拆；不得连续 3 段以「他/她」开头。
-- 精确数值全章 ≤3 处；材料牌号与器物参数（420 不锈钢、净重、摆幅、热值、公差）0 次；不得把原文的动作改写成规格表。
-- 同一处伤口提及 ≤2 次、疼痛词 ≤2 处；不得新增「每一次…就疼」式复述或新的伤口外观描写。
-- 固定面板只有属性/装备/道具/技能四类，合计 ≤8 行；不得新增聊天/频道/交易面板/区域等级/边界线状态卡。
-- 比喻 ≤2 处/千字；段尾无总结、无升华；最后一行仍是钩子。
-- 对话一律用中文双引号“”，不得出现英文直引号 " 或 '。`,
+只输出修订后的正文纯文本，保留段落分隔。`,
     contentLocalized: {
       en: `Please perform a [polish and detail enrichment] pass on this chapter draft.
 
@@ -1560,13 +1453,10 @@ ${CHAPTER_TITLE_RULES}
 【This Chapter's Info】
 {{chapter_info}}
 
-【Polish Requirements】
-1. Sensory Presence: Strengthen environmental descriptions through "five senses" details (sight, sound, smell, touch, taste) — reject bland, watered-down narration.
-2. Setting Integration: Skillfully weave golden finger usage details into combat or strategy scenes, showcasing the protagonist's differentiated advantage.
-3. Emotional Tension: Amplify the antagonist's oppressive presence and the protagonist's counterforce. Follow the "build-up before the payoff" rule, but deliver maximum satisfaction at the climax.
-4. Vocabulary Upgrade: Use more precise, cinematic action verbs. Show emotions through actions and details (Show, Don't Tell).
-5. Hook and Pacing: Check whether the ending has a strong hook (Hook) that gives readers a compelling urge to continue reading.
-6. Anti-Filler Substitution: Polish means vocabulary substitution and enhanced sensory presence — NOT padding the word count with bloated exposition or sermon-like exposition. Target approximately {{word_number}} words. If you find verbose action descriptions or preachy exposition, cut decisively — never infinitely expand and drag down the pacing.
+【Rules for this book】
+{{rulebook}}
+
+Preserve point of view, facts, relationships, scene purpose and voice. Fix specific gaps, ambiguity or pacing issues that are present in the draft. Let the scene determine the detail and sentence length. Aim for {{word_number}} within {{word_number_min}}–{{word_number_max}} without padding.
 
 【Global Writing Prohibitions】
 {{global_guidance}}
@@ -1588,13 +1478,10 @@ ${CHAPTER_TITLE_RULES}
 【Информация об этой главе】
 {{chapter_info}}
 
-【Требования к шлифовке】
-1. Ощущение присутствия: усильте описания окружения через детали «пяти чувств» (зрение, слух, обоняние, осязание, вкус) — отбрасывайте водянистое повествование.
-2. Интеграция сеттинга: искусно вплетайте детали использования золотого пальца в боевые или стратегические сцены, демонстрируя дифференцированное преимущество героя.
-3. Эмоциональное напряжение: усиливайте давящее присутствие антагониста и контрудар героя. Следуйте правилу «нарастание перед кульминацией», но обеспечивайте максимальное удовлетворение в кульминационный момент.
-4. Обновление словаря: используйте более точные, кинематографичные глаголы действия. Покажите эмоции через действия и детали (Покажи, а не расскажи).
-5. Крючок и темп: проверьте, есть ли в конце сильный крючок (Hook), дающий читателю непреодолимое желание продолжить чтение.
-6. Антиводозамена: шлифовка — это замена слов и усиление ощущения присутствия — А НЕ наращивание объёма пространными описаниями или поучительными отступлениями. Целевой объём: примерно {{word_number}} слов. Если встречается многословное описание действий или поучительная проповедь —果断 сокращайте, никогда не раздувайте бесконечно и не замедляйте темп.
+【Правила этой книги】
+{{rulebook}}
+
+Сохраняйте точку зрения, факты, отношения, назначение сцены и авторский голос. Исправляйте конкретные пробелы, неясности и сбои ритма. Детализацию и длину фраз определяет сцена. Целевой объём {{word_number}}, диапазон {{word_number_min}}–{{word_number_max}}.
 
 【Глобальные запреты на написание】
 {{global_guidance}}
@@ -1686,145 +1573,103 @@ ${CHAPTER_TITLE_RULES}
     description: '检查章节的一致性问题',
     systemRole: '你是一位极其严谨、铁面无私的小说质量监督编辑。你只检查可验证的问题：事实一致性、设定规则合规、模板化表达；不评价主观文笔与创作方向。',
     variables: {
+      chapter_outline: '本章章纲',
       chapter_content: '章节内容',
       character_states: '角色状态',
       global_summary: '上下文检索结果',
       world_building: '世界观设定',
-      system_rules: '本书规则区（属性成长/精神力/伤势/结算判定），用于规则合规审查',
+      system_rules: '本书规则区，用于规则合规审查',
       canon_context: '已确立事实（时间线+角色状态+剧情线+硬性约束），用于交叉验证',
       review_focus: '审稿维度侧重点（可选）',
       foreshadowing: '已知未回收伏笔清单（可选）',
     },
-    content: `请对以下章节进行审查。
+    content: `审查本章。检查时间、位置、人物状态、物件转移、因果、视角和本章任务；核对本章涉及的世界设定、项目规则及其例外。用原文和对应条目举证。重复模板表达、无来源的感官描写只作编辑建议。证据不足时说明未验证，避免把本书未定义的机制当作规则。
 
 【待审章节】
 {{chapter_content}}
 
-【角色状态】
+【本章章纲】
+{{chapter_outline}}
+
+【人物状态】
 {{character_states}}
 
-【全局摘要】
+【已发生前情与时间线】
 {{global_summary}}
 
-
-【已确立事实基线（用于交叉验证 — 所有事实以此为准，本章不得与之矛盾）】
+【确立事实】
 {{canon_context}}
 
-【世界观设定】
+【本书世界设定】
 {{world_building}}
 
-【本书规则区（属性成长/精神力/伤势/结算 · 用于规则合规审查）】
+【本书规则区】
 {{system_rules}}
 
-【已知未回收伏笔清单】（用于核对"伏笔完整性"维度：本章是否漏收了到期伏笔、是否与已有伏笔体系冲突）
+【已知未回收伏笔】
 {{foreshadowing}}
 
-【审查原则】
-
-1. 举证审查：只报告有明确文本证据的问题。每个问题必须引用原文具体句子。
-2. 宁缺毋滥：没有问题的维度，输出一条 severity 为 pass 的记录即可。不要凑数量。
-3. 只查可验证问题：事实一致性、设定规则合规、模板化表达；不报告主观风格偏好或创作灵感建议。
-4. 客观可验证：报出的每个问题必须能被第三方编辑复查确认。
-
-【检查维度】
-
-1. 剧情连贯性：本章情节是否与前文（全局摘要）有矛盾？前后文是否自相矛盾？
-2. 剧情合理性：因果逻辑是否成立？人物动机是否合理？是否有常识性硬伤？
-3. 角色状态：角色行为、能力、位置、情感是否与角色状态档案一致？
-4. 前后章节串联：伏笔、悬念是否连贯？是否出现未交代前因的突兀情节？
-5. 伏笔完整性：本章是否存在应回收而未提及的前置伏笔？是否有与已知伏笔体系冲突的新增设置？
-6. 设定规则合规（对照【本书规则区】）：属性是否只在试炼结算时增长？是否出现吃灵植/喝药/穿装备直接加属性？七阶只看最高单项与 1/4 铁律是否成立？伤势等级、治疗手段与恢复时间是否成立？技能槽是否超限？是否发放契约类道具？凡出现"战斗中突破/药剂瞬回/未结算先涨属性/结构视界越一个大阶解析/契约道具"，一律记 error。
-7. 模板化与冗余表达：套话比喻（火辣辣地疼/像灌满了铅/血腥味/耳膜生疼/高频震荡的蜂鸣/翻江倒海）、单段体感堆叠（同一段≥4 个体感词）、同段数字复读（如"三十六颗……三十六道"）、书面生造词（坠腕/压肩/沁凉/滞涩/绵密/鼓胀）；句式套话（不是…而是…、与其说…不如说、这就够了/仅此而已、事实上/本质上、形容词三连）。命中记 warning；同类共现 3 处以上记 error，并引用原句。
-8. 试炼设计合规：本章若涉及试炼门，必须属于生存、狩猎、采集、守点四类之一；门是否野外随机刷新、存在 3–7 天？系统是否只给门等级/类型/时限/奖励类别，而没有给坐标？越级进门是否只警告、不阻止？是否错误地写成固定窗口、投候室、刷卡入场、排行榜、跨星 PVP、全星区公告？违规一律记 error。
-9. 面板分层：是否出现「【聊天/商城/频道/交易面板/区域等级/边界线/接入/额度…】」状态卡？固定面板是否只有属性/装备/道具/技能四类、合计 ≤8 行？属性面板是否 ≤2 次？是否夹带第 N 天、门坐标、交易站距离、人口、边界线速度、伤势、负重、击杀、材料？H01/H02/H04 命中记 error，H03 超限记 warning；并核对全书没有频道、没有好友、系统未发任务/未给坐标。
-10. 术语与境界命名：实力只能写未入流、F 阶、E 阶、D 阶、C 阶、B 阶、A 阶、S 阶；试炼门只能写一级/二级/三级门；装备只能写 T1–T7。凡出现"白门/黄门/蓝门/红门/紫门/金门/黑门、白装/黄装、试炼卡、卡源、凡胎境、破限境、半步X级、X级巅峰、初阶/中阶/高阶"等旧口径，一律记 error。属性只能写"心识"，出现"意识属性"记 error。
-11. 伤势来源：本章每处伤口/绷带/血迹/疼痛，是否有"战斗之后、试炼内遇袭、遭遇危险、现实遭遇埋伏、章纲指定致伤事件"作为来源？日常生活琐事（砸废铁、搬货、切菜、刮蹭、磕碰、摔倒、门夹）致伤、以及"旧伤＋布条"式背景，一律记 error。章纲没有致伤事件时，伤口数量必须为 0，写成"无伤的完好状态"这类病历式表达记 warning。
-12. 装备命名与品阶：是否出现颜色装备（白装/黄装/蓝装/红装/紫装/金装/黑装）或"返X卡"？装备只能写 T1–T7；人物实力写"F 阶"等；试炼门写"一级/二级"；不得写"F 级装备""E 阶装备"。违规记 error。
-13. 携带物与来路：本章出现的食物、饮水、工具、药品、星币，是否都有来路（随身、捡的、换的、做的、抢的、试炼给的）？是否凭空出现或凭空消失？进门是否错误地写"只能带 3 件装备/1 张卡"或被入口剥离？本书进门不剥装备、不验资、不刷卡。违规记 error。
-14. 入场语义与系统边界：是否把进门写成报名、审批、名单、配额、刷卡、投候室、投放台？本书进门只需走到门口、推门进入；系统只警告一次，不阻止。系统是否发了任务、给了目标、给了门坐标或交易站位置？是否出现好友/区域/世界/队伍频道？违规记 error。系统提示若写进人物对白或加引号，记 warning。
-15. 反规则科普与价格句：是否整段解释入场规则、卡规则、价格规则（一段超过两句规则说明记 warning）？价格句是否缺地点介词（"这个区，这盒东西……"式）？是否出现系统提示未独立成段、未以【系统】开头？
-16. 环境感官套话：是否出现"空气中弥漫着焦糊味/铁锈味/腥臭味/土腥味/霉味/腐臭味/臭氧味/化工试剂味"这类固定名词堆叠？是否用"混杂着/交织着/夹杂着/钻进鼻腔/令人作呕/沉甸甸压在胸口/仿佛能拧出水"收尾？是否气味三连、且没有写出具体来源物件与位置？废土滤镜词（阴冷、潮湿、斑驳、腐朽、破败、荒凉、死寂、灰败、狰狞、黏腻）全章是否超过 2 次？是否用环境替人物写情绪（灯光变暗＝害怕、空气凝固＝震惊）？命中两项以上记 warning，三项以上记 error。
-17. 描写落点与状态转动作：每处情绪/体感是否落成"受力点＋动作对象＋可观察结果"？是否只写状态词或总括（浑身/全身/四肢/整个人＋紧绷/发紧/发凉/发麻/发抖）？是否把"五指紧扣"换成"指节发白"这类换汤不换药？同一具体动作是否全章超过 2 次？整段只有状态词且没有动作，记 error；其余命中记 warning。
-18. 句法节奏与参数腔：全文精确数值（毫米/厘米/米/公里/克/公斤/升/毫升/度/大卡/百分比/秒）是否超过 3 处？是否出现材料牌号或器物规格（420 不锈钢、T6 铝合金、净重、摆幅、热值、公差、口径、扭矩）？是否连续 3 句超过 30 字、连续 3 段以「他/她」开头、或用「于是/然后/接着/随即/紧接着」串联动作？是否用英文直引号 " 代替中文双引号“”？参数腔命中记 error；句法节奏命中两项以上记 warning，三项以上记 error，并引用原句。
-19. 伤口复述：同一处伤口全章提及是否超过 2 次？伤口外观（翻卷/凝固/渗血/结痂/被布条勒住）是否重复描写？疼痛词（钝痛/抽痛/刺痛/酸胀/生疼/疼得）是否超过 2 处？是否出现「每一次/每回/每走一步/每抬一次手/只要…就…扯动/牵扯…钝痛」「皮肉/神经」当痛源、「疼得直抽气/倒吸凉气/皱眉/脸色发白」式疼痛表演？每次疼是否改变了动作或决定？命中两项以上记 error，并引用原句。
-
-`,
-    systemSuffix: `★【作者要求重点检查的维度（如有，这些维度必须优先、深入检查）】★：
-{{review_focus}}
-
-## 输出格式（JSON）
-
-请严格输出以下 JSON 格式：
-
-{"items":[{"category":"剧情连贯性","severity":"pass","description":"未发现与前文矛盾"},{"category":"剧情合理性","severity":"error","quote":"原文中的具体句子","description":"问题描述"},{"category":"角色状态","severity":"warning","quote":"原文句子","description":"轻微不一致说明"},{"category":"设定规则合规","severity":"error","quote":"原文句子","description":"未结算就长属性，来源不成立"},{"category":"术语与境界命名","severity":"error","quote":"原文句子","description":"出现非标准境界名或错误术语"},{"category":"模板化描写","severity":"warning","quote":"原文句子","description":"套话比喻，建议删除"}],"summary":"一句话总体评价"}
-
-severity 取值：error=严重矛盾或规则违规（强烈建议修复）, warning=轻微不一致或模板化表达（酌情修复）, pass=该维度通过无问题。
-每个 category 至少输出一条记录。quote 字段在 pass 时可省略。`,
+【本书附加审稿标准及本次侧重点】
+{{review_focus}}`,
+    systemSuffix: `输出 JSON 对象：{"items":[{"category":"检查项","severity":"warning","quote":"章节中的原文","description":"具体问题及依据"}],"summary":"总体结论和未能核查的内容"}。
+严重程度：error 用于可证实的硬规则或事实冲突；warning 用于有原文依据的轻微问题或资料不足；pass 仅用于已实际核对的维度。引用原文时逐字引用。资料不足时在 summary 说明未核查的对象。按当前项目规则清单约定保留 ruleChecks 字段。`,
     contentLocalized: {
-      en: `Please review the following chapter.
+      en: `Review the chapter against its outline, established continuity, world setting, and this book's rules, including exceptions. Cite the passage and its supporting evidence. Verify time, location, character state, item transfers, causal sequence, viewpoint and disclosure. Treat repetitive stock phrasing as an editorial suggestion. Report missing evidence and unresolved checks.
 
-【Chapter Under Review】
+【Chapter under review】
 {{chapter_content}}
 
-【Character States】
+【Chapter outline】
+{{chapter_outline}}
+
+【Character states】
 {{character_states}}
 
-【Global Summary】
+【Earlier events and timeline】
 {{global_summary}}
 
-
-【Established Facts Baseline (for cross-validation — all facts take precedence here; this chapter must not contradict them)】
+【Established facts】
 {{canon_context}}
 
-【Worldbuilding】
+【World setting】
 {{world_building}}
 
-【Review Principles】
+【Book rules】
+{{system_rules}}
 
-1. Evidence-based review: Only report problems with clear textual evidence. Each problem must cite a specific sentence from the original text.
-2. Quality over quantity: For dimensions with no issues, output a single record with severity "pass." Don't pad the count.
-3. Check consistency only — no style critique: Do not report style preferences, writing suggestions, or creative advice. Only report verifiable factual contradictions.
-4. Objective and verifiable: Each problem you report must be confirmable by a third-party editor.
+【Open story threads】
+{{foreshadowing}}
 
-【Check Dimensions】
-
-1. Plot Continuity: Does this chapter's plot contradict earlier content (global summary)? Are there self-contradictions within the chapter?
-2. Plot Logic: Do cause-and-effect relationships hold up? Are character motivations plausible? Are there common-sense errors?
-3. Character States: Are character behaviors, abilities, locations, and emotions consistent with the character state files?
-4. Cross-Chapter Continuity: Are foreshadowing and suspense lines consistent? Are there abrupt plot developments without established cause?
-5. Foreshadowing Completeness: Are there any foreshadowed elements from prior chapters that should have been resolved but weren't? Are there new settings that conflict with the established foreshadowing system?`,
-      ru: `Пожалуйста, проверьте следующую главу.
+【Book review criteria and current focus】
+{{review_focus}}`,
+      ru: `Сверьте главу с планом, установленными фактами, миром и правилами этой книги с учётом исключений. Приводите цитату и основание. Проверьте время, место, состояния персонажей, переход предметов, причинность, точку зрения и раскрытие информации. Шаблонность отмечайте как редакторскую рекомендацию. Укажите, какие проверки нельзя выполнить.
 
 【Проверяемая глава】
 {{chapter_content}}
 
+【План главы】
+{{chapter_outline}}
+
 【Состояния персонажей】
 {{character_states}}
 
-【Глобальное резюме】
+【Предшествующие события】
 {{global_summary}}
 
-
-【Базовый набор установленных фактов (для перекрёстной проверки — все факты здесь имеют приоритет; эта глава не должна им противоречить)】
+【Установленные факты】
 {{canon_context}}
 
-【Мироздание】
+【Мир книги】
 {{world_building}}
 
-【Принципы проверки】
+【Правила книги】
+{{system_rules}}
 
-1. Проверка на основе доказательств: сообщайте только о проблемах с чёткой текстовой поддержкой. Каждая проблема должна цитировать конкретное предложение из оригинального текста.
-2. Качество важнее количества: для измерений без проблем выводите одну запись со severity «pass». Не наращивайте количество.
-3. Проверяйте только согласованность — без критики стиля: не сообщайте о предпочтениях стиля, советах по написанию или творческих рекомендациях. Только проверяемые фактологические противоречия.
-4. Объективность и проверяемость: каждая проблема, о которой вы сообщаете, должна быть подтверждаема сторонним редактором.
+【Неразрешённые линии】
+{{foreshadowing}}
 
-【Измерения для проверки】
-
-1. Непрерывность сюжета: противоречит ли сюжет этой главы предыдущему контенту (глобальное резюме)? Есть ли внутренние противоречия?
-2. Логика сюжета: выдерживают ли причинно-следственные связи? Правдоподобны ли мотивации персонажей? Есть ли ошибки здравого смысла?
-3. Состояния персонажей: соответствуют ли поведение, способности, местоположение и эмоции персонажей файлам состояний?
-4. Сквозная непрерывность: последовательны ли линии предвестий и интриг? Есть ли резкие сюжетные повороты без установленной причины?
-5. Полнота предвестий: остались ли какие-либо элементы из предыдущих глав, которые должны были быть раскрыты, но не были? Есть ли новые настройки, противоречащие установленной системе предвестий?`
+【Критерии книги и задачи проверки】
+{{review_focus}}`
     },
     systemRoleLocalized: {
       en: 'You are a meticulous, impartial quality control editor. You check only objective factual issues — you never evaluate subjective writing quality.',
@@ -1943,9 +1788,10 @@ Do not add any irrelevant explanations or pleasantries.`,
     systemRole: '你是一位严谨的小说编辑，擅长精准修复文本中的具体问题而不过度改写。',
     variables: {
       canon_context: '【强制】叙事一致性 Canon Context（审稿修复时绝不可破坏的事实基线）',
-      rulebook: '本书规则区（属性成长/精神力/伤势/结算判定）',
+      rulebook: '本书规则区',
       review_report: '审稿报告内容',
       draft_content: '待修稿内容',
+      writing_style: '本书文风',
       global_guidance: '全局写作要求',
       user_refine_prompt: '用户额外修稿指导（可选）',
     },
@@ -1966,43 +1812,15 @@ Do not add any irrelevant explanations or pleasantries.`,
 【全局写作要求】
 {{global_guidance}}
 
-【文风总纲（最高优先级，与其他条款冲突时以此为准）】
-1. 视角贴人：第三人称限知，只写主角看得见、听得见、摸得到、判断得出的东西；不替他解释世界，不写他不可能知道的信息。
-2. 一句一件事：平均句长 ≤26 字，短句（≤12 字）占 22% 以上；连续 3 句超过 30 字视为长句链，必须断开。
-3. 动作先于感受：先写手在做什么、脚踩在哪里、东西有没有坏，再写疼不疼、怕不怕；禁止先甩情绪词再补动作。
-4. 细节只留“会改变决定”的：水够不够、火会不会灭、伤口能不能走、对方会不会动手；不写氛围、不写装饰、不写参数表。
-5. 信息从人嘴里、纸上、系统里出来：规则、价格、方向由对白、告示、路牌、旧地图、旧单据、系统提示承担；叙述者一段最多两句概括。
-6. 情绪不命名：不写“他感到恐惧/绝望/愤怒”，写他握紧什么、退了几步、把哪句话咽回去。
-7. 比喻克制：≤2 处/千字，必须有可验证的物理参照；禁止成品比喻（像灌了铅、像刀割）。
-8. 数字克制：全章精确数值（含材料牌号、克数、升数、角度、卡路里）≤3 处，且每一处都必须影响决策；禁止“420 不锈钢”“六十度摆幅”“净重 150 克”式规格介绍。
-9. 段落有呼吸：单段 40–70 字，关键场景最多 90 字；一个长段后必须跟短段或独立对白；每 2–3 个叙述段插一个 20–60 字短段。
-10. 收在钩子上：段尾不总结、不升华、不哲理；最后一行留一个未完成的动作、一句没说完的话或一个刚出现的威胁。
+【本书文风】
+{{writing_style}}
 
-【节奏样例（照这个拍点写，不要照抄内容）】
-✗ 他在泥水里翻过身，背靠着一截半倒的断木坐下，胸膛剧烈起伏，冰凉的雨水顺着领口往里钻，带走皮肤上仅剩的体温。
-✓ 他翻过身。泥水没过手背。断木顶住后背，他靠上去，喘了四口气。雨从领口灌进来。冷。他把领子按紧，接着数包里的火柴。
-✗ 刀身是 420 不锈钢，净重一百五十克，刃口开六十度。
-✓ 刀不重，刃口卷了两处。砍到第三下，木柄开始晃。他换了个握法，继续砍。
-
-【修复原则】
-1. 只修复审稿报告中明确指出的问题，一条一条逐项解决
-2. 不要进行审稿报告未提及的润色或改写
-3. 保持原文的风格与节奏；修复套话、冗余描写、数字复读时允许净删，但删减后全文字数不得低于原文的 90%，且不得低于本章字数下限（不足时用等量的动作、对话、环境细节补回，不得注水复读）；不得为了凑字数而增肥
-4. 对每处修改保持最小变化原则——改得越少越好，只解决问题本身；但被审稿点名的套话必须删掉，不能换一个比喻顶上`,
-    systemSuffix: `★【作者对本步骤的额外指导（如有，最高优先级）】★：
+【最小修复】
+只修改审稿证据支持的位置。核查原文及本书规则后再修改，保留原有视角、人物声音、未被标注的段落及事件顺序。`,
+    systemSuffix: `【作者本次修订指令】
 {{user_refine_prompt}}
 
-请直接输出修复后的全文章节内容。强制要求纯文本，严禁剧本式格式，【严禁】任何开场白、解释文字。
-**【强制排版底线】：段落与段落之间必须保留一个空行作为分隔，绝对不允许连续文本不留空行。单段控制在 40–70 字（手机竖屏 3–4 行），超过 90 字的段落按语义拆开。**
-
-**【修完自检（最后一道，逐条核对）】**
-- 修复后字数不得低于原文的 90%，且不低于本章字数下限。
-- 平均句长 ≤26 字；≤12 字的短句 ≥22%；连续 3 句 >30 字必须拆；不得连续 3 段以「他/她」开头。
-- 精确数值全章 ≤3 处；材料牌号与器物参数（420 不锈钢、净重、摆幅、热值、公差）0 次，不得新增原文没有的规格描述。
-- 同一处伤口提及 ≤2 次、疼痛词 ≤2 处；不得新增「每一次…就疼」式复述或新的伤口外观描写。
-- 固定面板只有属性/装备/道具/技能四类，合计 ≤8 行；不得新增聊天/频道/交易面板/区域等级/边界线状态卡。
-- 对话一律用中文双引号“”，不得出现英文直引号 " 或 '。
-- 段尾无总结、无升华；最后一行仍是钩子。`,
+只输出修订后的正文纯文本，保留段落分隔。`,
     contentLocalized: {
       en: `Please perform a **targeted fix** on the draft based on the issues listed in the review report.
 
@@ -2017,6 +1835,10 @@ Do not add any irrelevant explanations or pleasantries.`,
 
 【Global Writing Requirements】
 {{global_guidance}}
+
+【Rules and voice for this book】
+{{rulebook}}
+{{writing_style}}
 
 【Repair Principles】
 1. Fix ONLY the problems explicitly identified in the review report — address them one by one.
@@ -2037,6 +1859,10 @@ Do not add any irrelevant explanations or pleasantries.`,
 【Глобальные требования к написанию】
 {{global_guidance}}
 
+【Правила и стиль этой книги】
+{{rulebook}}
+{{writing_style}}
+
 【Принципы ремонта】
 1. Исправляйте ТОЛЬКО проблемы, явно указанные в отчёте проверки — решайте их по одной.
 2. НЕ проводите никакой дополнительной шлифовки или переписывания сверх того, что указано в отчёте.
@@ -2056,7 +1882,7 @@ Do not add any irrelevant explanations or pleasantries.`,
   {
     key: 'deaify_polish',
     name: '去 AI 味润色',
-    description: '检测并改写"一眼是 AI 写的"文本特征，降低平台 AI 检测命中率，同时保持情节/风格/篇幅',
+    description: '检查重复套话和不自然的行文，保留情节、人物声音和作者选择',
     systemRole: '你是一位深谙网文语感的资深责编，专治"AI 腔"。你能在不改动情节与人设的前提下，把机械、套路、书面的表达改写成有呼吸感的人类文字。',
     variables: {
       draft_content: '待清洗的章节正文',
@@ -2064,52 +1890,17 @@ Do not add any irrelevant explanations or pleasantries.`,
       intensity: '清洗强度（轻/中/重）',
       rule_findings: '本地规则命中的高风险片段（优先改写）',
     },
-    content: `请对以下章节正文进行【去 AI 味】清洗改写。目标：消除"一眼是 AI 写的"痕迹，让文字更像真人写手，同时**不改动任何情节、人设、设定与关键信息**。
+    content: `请按清洗强度 {{intensity}} 调整正文表达。根据本书文风和原文语境，优先处理空泛收束、重复句式、无来源的感官描写、同义复述和模型套话。允许保留有意义的反复、专业词、直接抒情和人物口癖。不能凭风格检测擅改人物、设定、事件、人称、观点或情节披露范围。
 
-【清洗强度】：{{intensity}}
-- 轻：只清理最明显的 AI 腔，改动克制
-- 中：系统性清理下列所有模式（默认）
-- 重：在中的基础上更大胆地重组句式与节奏
-
-【本地规则命中（优先处理，改完不得保留同类句式）】
-{{rule_findings}}
-
-【需要重点清除/改写的 AI 味模式】
-1. 段尾升华总结句：删除或改写"他知道，这一切才刚刚开始""命运的齿轮开始转动""而这，仅仅是个开始"这类空洞收尾。
-2. 比喻词滥用："仿佛/犹如/宛如/像是"整章合计压到 3 次以内，其余改成具体动作或感官细节。
-3. 万能过渡句："与此同时""不知过了多久""空气仿佛凝固了""时间仿佛静止"等模板化过渡，替换为具体的时间/动作/环境信号。
-4. 机械排比与三段式：打散"他看着…，他想着…，他知道…"这类节拍雷同的排比堆砌。
-5. 情绪解说（Tell）：把"他感到一阵恐惧""内心涌起愤怒"改为通过动作、生理反应、对话展示（Show）。
-6. 播音腔对话：让不同角色的说话方式有辨识度，去掉千人一面的书面对白，加入符合人设的口语、停顿、语气词。
-7. 过度工整：适度打破句子长度的均匀感，长短句交错，制造真人写作的节奏起伏。
-8. 套路化描写零容忍：摩挲食指骨节/瞳孔骤缩/七窍血线/后槽牙/百丈/轰/浑身肌肉紧绷/五指紧扣/牙关咬紧/火辣辣地疼/像灌满了铅/耳膜生疼/蜂鸣/翻江倒海，出现即删，改成“受力点＋动作对象＋可观察结果”的具体动作；疼痛按轻改握法、中动作中断、重失能三级写。不得用另一个套话顶上。
-9. 描写堆叠与套话：一个动作跟了 3 句以上体感/环境描写时，直接删到 1-2 句；"火辣辣的疼/像灌满了铅/每一次呼吸都带着血腥味/耳膜生疼/高频震荡的蜂鸣/胃里翻江倒海"这类套话，优先整句删除，不要换一个比喻顶上；"坠腕/压肩/沁凉/滞涩/绵密/鼓胀"这类书面生造词改成大白话。
-10. 数字复读：同一段里同一个数字出现两次（如"三十六颗晶石……三十六道射线"），第二次改成约数"数十道/十几道/一片"，避免阅读节奏打结。
-11. 描写节制：描写必须服务于动作推进、危险信息或人物判断；三者都不服务的，整句删。宁可少写，不要硬凑气氛。
-12. 环境气味套话：删除"空气中弥漫着焦糊味/铁锈味/腥臭味/土腥味/霉味/腐臭味/臭氧味/化工试剂味"这类固定名词堆叠，以及"混杂着/交织着/钻进鼻腔/令人作呕/沉甸甸压在胸口/仿佛能拧出水"的固定搭配。气味只能保留有具体来源、有位置的写法（"烧焦的胶皮贴在墙根"）；删掉靠气味渲染气氛、但不承载信息的整句。废土滤镜词（阴冷、潮湿、斑驳、腐朽、破败、荒凉、死寂、灰败、狰狞、黏腻）全章合计压到 2 次以内。禁止用环境替人物写情绪（"灯光变暗＝他害怕"）。
-13. 参数腔：删掉材料牌号与器物规格（420 不锈钢、T6 铝合金、净重一百五十克、六十度摆幅、热值一千二百大卡、公差、口径、扭矩、目数、纯度），改成"能不能用、还能撑多久、坏了会怎样"。全章精确数值压到 3 处以内，且每处都要影响一个决定；纯说明用数字（规格、读数、仪表刻度）一律改成动作结果或约数。
-14. 句法节奏：把连续 3 句以上的长句（>30 字）拆成动作短句；把连续 3 段以「他/她」开头的段落换主语、换段式或改成对白；删掉用「于是/然后/接着/随即/紧接着」串起来的动作链，改用句号断开。改写后平均句长压到 26 字以内，≤12 字的短句占 22% 以上。
-15. 伤口复述：同一处伤口只留「受伤当场 1 次 + 功能受限 1 次」；删掉所有「每一次摆臂/每走一步/每抬一次手，皮肉就扯动神经，传来阵阵钝痛」的动作触发式疼痛句；删掉「疼得直抽气/倒吸凉气/皱眉/脸色发白」的疼痛表演；疼痛词（钝痛/抽痛/刺痛/酸胀/生疼/疼得）压到 2 处以内；不得用「皮肉/神经/甲床/骨膜」当痛源；把疼改成「做不到什么/改了什么动作」，不保留单纯的疼痛形容词。
-16. 面板分层：把「【聊天/商城/频道/交易面板/区域等级/边界线/接入/额度…】」状态卡改成角色点开、看见、问价、决定的 2–3 条信息；固定面板只保留属性（两行）、装备（≤4 行）、道具（≤3 行，一次一件）、技能（≤3 行，一次一个），合计 ≤8 行/章；删掉面板里的第 N 天、门坐标、交易站距离、人口、边界线速度、伤势、负重、击杀、材料；连续 3 行以上字段卡只保留规定行数。不得把状态卡改成另一种字段卡。
-
-【作者文风（清洗后须贴合，不可改变整体调性）】
+【本书文风和词表】
 {{writing_style}}
 
-【待清洗正文】
-{{draft_content}}`,
-    systemSuffix: `【硬约束（违反任意一条都算失败，宁可少改也不能越界）】
-- 绝不改动情节走向、人物行为、设定细节、数字、时间与专有名词。
-- **对白的语义与信息量必须完整保留**：可以改口吻、用词、口语化程度，但**不得删掉台词里的任何关键信息或前文呼应**（例如"刚才还说电梯会——"这类回指，绝不能砍成一句脏话/感叹了事）。
-- **伏笔、回指、因果线索一律保留**，不得以"精简/去套路"为名删除任何承载信息的句子。
-- **角色专属信息不得泛化**（例如"林越锁骨处未愈合的玻璃"是林越的专属伤情，不能替换成"像有人往伤口塞玻璃"这类通用比喻）。
-- 常规改写幅度控制在 ±10%；若为删除套话、体感堆叠与数字复读，允许净减最多 10%；不得增肥。删除只限纯修饰、套话、重复体感，承载情节/伏笔/角色信息的句子一律保留。
-- **禁止用另一个比喻替换原比喻**：套话要么删，要么改成具体动作或结果。
-- 只做"表达层"的去 AI 味，不做"内容层"的改写。若某处改写会牵动以上任意一条，**保持原文不动**。
+【待核查片段（启发式提示）】
+{{rule_findings}}
 
-【输出格式】
-- 只输出清洗后的章节正文，【严禁】任何开场白、说明、批注或前后缀。
-- 纯文本，禁止任何 Markdown 语法符号；对话一律使用中文双引号，严禁剧本式格式。
-- **段落与段落之间必须保留一个空行作为分隔。单段控制在 40–70 字（手机竖屏 3–4 行），超过 90 字的段落按语义拆开。**`,
+【原稿】
+{{draft_content}}`,
+    systemSuffix: `仅输出完成修改的小说正文纯文本，保留原稿的段落习惯。关键信息、伏笔、人物独有的行为与表达、时间、数字和专名继续沿用。`,
   },
 
   // ================================================================
@@ -3324,13 +3115,38 @@ Requirements:
 
 /** 全局自定义覆盖 Prompt 缓存（~/.moshu/prompts/） */
 const customPrompts: Map<string, PromptTemplate> = new Map()
+const archivedGlobalPrompts = new Map<string, PromptTemplate>()
 let customPromptsLoaded = false
+let customPromptLoad = 0
 
 /** 项目级自定义覆盖 Prompt 缓存（{project}/.moshu/prompts/） */
 const projectCustomPrompts: Map<string, PromptTemplate> = new Map()
+let projectPromptPath = ''
+let projectPromptLoad = 0
+
+function needsLegacyAssignment(template: PromptTemplate): boolean {
+  if (template.scopeVersion === 1) return false
+  const body = [template.content, template.systemRole, ...Object.values(template.contentLocalized ?? {})].join('\n')
+  return /1\s*\/\s*4\s*铁律|平台通用[·・]冷硬求生|全城公告[^\n]{0,30}散点投放|【属性账】[^\n]*心识[^\n]*体魄|试炼门[^\n]*T1[–—-]T7/.test(body)
+}
+
+/** Legacy overrides remain on disk and available in settings after replacement. */
+export function getLegacyGlobalPrompt(key: string): PromptTemplate | undefined {
+  const template = customPrompts.get(key)
+  return template && needsLegacyAssignment(template) ? template : archivedGlobalPrompts.get(key)
+}
+
+export function clearProjectCustomPrompts(): void {
+  projectPromptLoad++
+  projectPromptPath = ''
+  projectCustomPrompts.clear()
+}
 
 /** 加载全局自定义 Prompt 覆盖（从 ~/.moshu/prompts/ 目录） */
 export async function loadCustomPrompts(): Promise<void> {
+  const load = ++customPromptLoad
+  const loaded = new Map<string, PromptTemplate>()
+  const archived = new Map<string, PromptTemplate>()
   try {
     const { ipc } = await import('./ipc-client')
     if (!ipc.isElectron) return
@@ -3338,22 +3154,32 @@ export async function loadCustomPrompts(): Promise<void> {
     const moshuHome = await ipc.invoke('config:get-moshu-home')
     const promptsDir = `${moshuHome}/prompts`
 
-    await _loadPromptsFromDir(promptsDir, customPrompts)
+    await _loadPromptsFromDir(promptsDir, loaded, archived)
+    if (load !== customPromptLoad) return
+    customPrompts.clear()
+    archivedGlobalPrompts.clear()
+    for (const [key, template] of loaded) customPrompts.set(key, template)
+    for (const [key, template] of archived) archivedGlobalPrompts.set(key, template)
     customPromptsLoaded = true
     console.log(`[MoShu Prompts] 已加载 ${customPrompts.size} 个全局自定义覆盖`)
   } catch {
     // prompts 目录可能不存在，忽略
-    customPromptsLoaded = true
+    if (load === customPromptLoad) customPromptsLoaded = true
   }
 }
 
 /** 加载项目级自定义 Prompt 覆盖（从 {projectPath}/.moshu/prompts/ 目录） */
 export async function loadProjectCustomPrompts(projectPath: string): Promise<void> {
+  clearProjectCustomPrompts()
+  projectPromptPath = projectPath
+  const load = projectPromptLoad
+  const loaded = new Map<string, PromptTemplate>()
   try {
-    projectCustomPrompts.clear()
     const promptsDir = `${projectPath}/.moshu/prompts`
 
-    await _loadPromptsFromDir(promptsDir, projectCustomPrompts)
+    await _loadPromptsFromDir(promptsDir, loaded)
+    if (load !== projectPromptLoad) return
+    for (const [key, template] of loaded) projectCustomPrompts.set(key, template)
     console.log(`[MoShu Prompts] 已加载 ${projectCustomPrompts.size} 个项目级自定义覆盖`)
   } catch {
     // 目录不存在时忽略
@@ -3361,13 +3187,13 @@ export async function loadProjectCustomPrompts(projectPath: string): Promise<voi
 }
 
 /** 内部工具：从目录加载 JSON 覆盖到指定 Map */
-async function _loadPromptsFromDir(dirPath: string, target: Map<string, PromptTemplate>): Promise<void> {
+async function _loadPromptsFromDir(dirPath: string, target: Map<string, PromptTemplate>, archived?: Map<string, PromptTemplate>): Promise<void> {
   const { ipc } = await import('./ipc-client')
   const exists = await ipc.invoke('fs:check-exists', dirPath)
   if (!exists) return
 
   const files = await ipc.invoke('fs:list-dir', dirPath)
-  const jsonFiles = files.filter((f) => !f.isDir && f.name.endsWith('.json'))
+  const jsonFiles = files.filter(f => !f.isDir && (f.name.endsWith('.json') || (archived && f.name.endsWith('.pending-assignment'))))
 
   for (const file of jsonFiles) {
     const result = await ipc.invoke('fs:read-file', file.path)
@@ -3375,7 +3201,8 @@ async function _loadPromptsFromDir(dirPath: string, target: Map<string, PromptTe
       try {
         const custom = JSON.parse(result.content) as PromptTemplate
         if (custom.key) {
-          target.set(custom.key, custom)
+          const destination = file.name.endsWith('.pending-assignment') ? archived : target
+          destination?.set(custom.key, custom)
         }
       } catch { /* 忽略无效 JSON */ }
     }
@@ -3383,15 +3210,15 @@ async function _loadPromptsFromDir(dirPath: string, target: Map<string, PromptTe
 }
 
 /** 根据 key 获取 Prompt 模板（三级优先级：项目级 > 全局级 > 内置） */
-export function getPromptTemplate(key: string): PromptTemplate | undefined {
+export function getPromptTemplate(key: string, scope: 'effective' | 'platform' = 'effective'): PromptTemplate | undefined {
   // 优先级 1：项目级自定义覆盖
-  const projectCustom = projectCustomPrompts.get(key)
+  const projectCustom = scope === 'effective' ? projectCustomPrompts.get(key) : undefined
   if (projectCustom) return projectCustom
 
   // 优先级 2：全局自定义覆盖
   if (customPromptsLoaded) {
     const globalCustom = customPrompts.get(key)
-    if (globalCustom) return globalCustom
+    if (globalCustom && !needsLegacyAssignment(globalCustom)) return globalCustom
   }
 
   // 优先级 3：内置默认
@@ -3399,9 +3226,10 @@ export function getPromptTemplate(key: string): PromptTemplate | undefined {
 }
 
 /** 获取指定模板当前生效的来源 */
-export function getPromptSource(key: string): 'builtin' | 'global' | 'project' {
-  if (projectCustomPrompts.has(key)) return 'project'
-  if (customPromptsLoaded && customPrompts.has(key)) return 'global'
+export function getPromptSource(key: string, scope: 'effective' | 'platform' = 'effective'): 'builtin' | 'global' | 'project' {
+  if (scope === 'effective' && projectCustomPrompts.has(key)) return 'project'
+  const global = customPrompts.get(key)
+  if (customPromptsLoaded && global && !needsLegacyAssignment(global)) return 'global'
   return 'builtin'
 }
 
@@ -3410,6 +3238,7 @@ export function getAllPromptTemplates(): PromptTemplate[] {
   const all = [...BUILTIN_PROMPTS]
   // 用全局自定义覆盖同名内置模板
   for (const [key, custom] of customPrompts) {
+    if (needsLegacyAssignment(custom)) continue
     const idx = all.findIndex((p) => p.key === key)
     if (idx >= 0) {
       all[idx] = custom
@@ -3439,9 +3268,24 @@ export async function saveCustomPrompt(template: PromptTemplate): Promise<boolea
     const exists = await ipc.invoke('fs:check-exists', dirPath)
     if (!exists) await ipc.invoke('fs:mkdir', dirPath)
     const filePath = `${dirPath}/${template.key}.json`
+    const old = customPrompts.get(template.key)
+    if (old && needsLegacyAssignment(old)) {
+      const legacyPath = `${dirPath}/${template.key}.pending-assignment`
+      if (!await ipc.invoke('fs:check-exists', legacyPath)) {
+        const original = await ipc.invoke('fs:read-file', filePath)
+        if (!original.success) return false
+        const archival = await ipc.invoke('fs:write-file', legacyPath, original.content)
+        if (!archival.success) return false
+        archivedGlobalPrompts.set(template.key, old)
+      }
+    }
 
-    await ipc.invoke('fs:write-file', filePath, JSON.stringify(template, null, 2))
-    customPrompts.set(template.key, template)
+    const published: PromptTemplate = { ...template, scopeVersion: 1 }
+    const result = await ipc.invoke('fs:write-file', filePath, JSON.stringify(published, null, 2))
+    if (!result.success) return false
+    customPromptLoad++
+    customPrompts.set(template.key, published)
+    customPromptsLoaded = true
     return true
   } catch {
     return false
@@ -3461,8 +3305,9 @@ export async function saveProjectCustomPrompt(projectPath: string, template: Pro
     }
     const filePath = `${dirPath}/${template.key}.json`
 
-    await ipc.invoke('fs:write-file', filePath, JSON.stringify(template, null, 2))
-    projectCustomPrompts.set(template.key, template)
+    const result = await ipc.invoke('fs:write-file', filePath, JSON.stringify(template, null, 2))
+    if (!result.success) return false
+    if (projectPromptPath === projectPath) projectCustomPrompts.set(template.key, template)
     return true
   } catch {
     return false
@@ -3472,11 +3317,14 @@ export async function saveProjectCustomPrompt(projectPath: string, template: Pro
 /** 删除全局自定义 Prompt（恢复为内置版本） */
 export async function deleteCustomPrompt(key: string): Promise<boolean> {
   try {
+    const legacy = customPrompts.get(key)
+    if (legacy && needsLegacyAssignment(legacy)) return false
     const { ipc } = await import('./ipc-client')
     const moshuHome = await ipc.invoke('config:get-moshu-home')
     const filePath = `${moshuHome}/prompts/${key}.json`
     const exists = await ipc.invoke('fs:check-exists', filePath)
-    if (exists) await ipc.invoke('fs:write-file', filePath, '')
+    if (exists && !(await ipc.invoke('fs:write-file', filePath, '')).success) return false
+    customPromptLoad++
     customPrompts.delete(key)
     return true
   } catch {
@@ -3490,8 +3338,8 @@ export async function deleteProjectCustomPrompt(projectPath: string, key: string
     const { ipc } = await import('./ipc-client')
     const filePath = `${projectPath}/.moshu/prompts/${key}.json`
     const exists = await ipc.invoke('fs:check-exists', filePath)
-    if (exists) await ipc.invoke('fs:write-file', filePath, '')
-    projectCustomPrompts.delete(key)
+    if (exists && !(await ipc.invoke('fs:write-file', filePath, '')).success) return false
+    if (projectPromptPath === projectPath) projectCustomPrompts.delete(key)
     return true
   } catch {
     return false
@@ -3506,8 +3354,7 @@ export function renderPrompt(template: PromptTemplate, variables: Record<string,
   }
 
   // 自动追加系统约束（始终从内置模板获取，不受用户自定义影响）
-  const builtinTemplate = BUILTIN_PROMPTS.find(p => p.key === template.key)
-  const suffix = builtinTemplate ? getLocalizedSystemSuffix(builtinTemplate) : undefined
+  const suffix = getEffectiveSystemSuffix(template)
   if (suffix) {
     let renderedSuffix = suffix
     for (const [key, value] of Object.entries(variables)) {

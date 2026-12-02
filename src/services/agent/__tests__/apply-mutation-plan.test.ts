@@ -60,6 +60,7 @@ describe('apply_mutation_plan 工具', () => {
     expect(result.success).toBe(true)
     expect(ipc.invoke).toHaveBeenCalledWith('db:mutation-plan-execute', plan, { skipStepIds: ['s2'] })
     expect(result.content).toContain('1')
+    expect(result.planSteps).toEqual([{ stepId: 's1', status: 'applied' }, { stepId: 's2', status: 'skipped' }])
   })
 
   it('过滤非字符串与空串，不把脏值传给执行层', async () => {
@@ -96,5 +97,6 @@ describe('apply_mutation_plan 工具', () => {
 
     expect(result.success).toBe(false)
     expect(result.error).toContain('s1')
+    expect(result.planSteps).toBeUndefined()
   })
 })

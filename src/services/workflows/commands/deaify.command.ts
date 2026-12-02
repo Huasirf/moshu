@@ -1,12 +1,13 @@
 ﻿import { BaseWorkflowCommand, CommandExecuteParams } from './base-command'
 import { useProjectStore } from '../../../stores/project-store'
+import { authorWriter, openConfiguredProse, writePersonaProse, type ActiveAuthor } from '../../author-core-client'
 import { getPromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
 import { ipc } from '../../ipc-client'
 import { advanceChapterStage } from '../pipeline-stage'
 import i18n from '../../../i18n'
 import { detectAIFlavor, formatDeaifyHint, type DeaifyCategory } from '../../style/rules'
-import styleGroundingRules from '../../prompts/skills/style-grounding.md?raw'
+import { loadBookStyle } from '../../prompts/book-style'
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'commands', ...opts })
 
@@ -20,6 +21,7 @@ const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'co
  */
 
 export interface DeaifyParams {
+  author?: ActiveAuthor | null
   draftPath: string
   draftContent: string
   chapterNumber: number
@@ -32,6 +34,7 @@ export interface DeaifyParams {
 }
 
 export class DeaifyCommand extends BaseWorkflowCommand<string> {
+  lastWriter?: ReturnType<typeof authorWriter>
   /** 最近一次执行生成的修订稿 id（供批量管线合并） */
   lastRevisionId?: number
   /** 最近一次执行生成的清洗后正文 */
@@ -55,23 +58,8 @@ export class DeaifyCommand extends BaseWorkflowCommand<string> {
 
     const intensity = this.params.intensity ?? '中'
 
-    // P4-1/P4-2：读取当前生效的风格档案，自定义规则参与本地预检，promptHint 并入文风约束
-    interface ActiveStyleProfile { name: string; rules: string[]; promptHint: string }
-    let styleProfile: ActiveStyleProfile | null = null
-    try {
-      styleProfile = await ipc.invoke('db:style-get-active') as ActiveStyleProfile | null
-    } catch {
-      styleProfile = null
-    }
-    const customRules = styleProfile?.rules ?? []
-    const banned = (project.novelConfig.bannedTerms ?? []).map(x => x.trim()).filter(Boolean)
-    const pairs = Object.entries(project.novelConfig.replacements ?? {}).filter(([k, v]) => k.trim() && v)
-    const wordListBlock = banned.length > 0
-      ? `【本书禁用词（必须清零）】${banned.join('、')}${pairs.length > 0 ? `\n【替换约定】${pairs.map(([k, v]) => `${k}→${v}`).join('；')}` : ''}`
-      : ''
-    const writingStyle = [project.novelConfig.writingStyle || '', styleProfile?.promptHint || '', styleGroundingRules.trim(), wordListBlock]
-      .filter(Boolean)
-      .join('\n\n')
+    const writingStyle = await loadBookStyle(project.novelConfig)
+    const customRules = writingStyle.profileRules
 
     // 规则先行：本地扫一遍，把高风险片段作为 LLM 的优先改写清单
     const reportBefore = detectAIFlavor(draft, { intensity, customRules })
@@ -86,13 +74,18 @@ export class DeaifyCommand extends BaseWorkflowCommand<string> {
 
     const builder = new ChapterPromptBuilder(template)
       .withDraftContent(draft)
-      .withWritingStyle(writingStyle)
+      .withWritingStyle(writingStyle.text)
       .withIntensity(intensity)
       .withRuleFindings(ruleHint)
 
-    const cleaned = this.stripThinkingTags(
-      await this.callLLMWithBuilder(builder, callbacks, undefined, context, this.params.modelId),
-    )
+    const author = this.params.author === undefined ? await openConfiguredProse(project.novelConfig.authorCore, project.path) : this.params.author
+    this.lastWriter = author ? authorWriter(author) : undefined
+    const response = author
+      ? await writePersonaProse(author, builder.build(), builder.getSystemRole(), undefined, context, undefined, undefined,
+        { chapterNumber: this.params.chapterNumber, stage: 'revision' })
+      : await this.callLLMWithBuilder(builder, callbacks, undefined, context, this.params.modelId)
+    if (author) callbacks.appendText(response)
+    const cleaned = this.stripThinkingTags(response)
     if (!cleaned) {
       callbacks.log('⚠️ 去AI味未产出有效内容')
       return ''

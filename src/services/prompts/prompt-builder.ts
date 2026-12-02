@@ -1,5 +1,5 @@
 import type { PromptTemplate } from '../prompt-templates'
-import { BUILTIN_PROMPTS, getLocalizedContent, getLocalizedSystemRole, getLocalizedSystemSuffix } from '../prompt-templates'
+import { getEffectiveSystemSuffix, getLocalizedContent, getLocalizedSystemRole } from '../prompt-templates'
 import { resolveWordTiers } from '../word-count-gate'
 import { markCacheable } from '../../shared/prompt-cache'
 
@@ -30,7 +30,8 @@ export class BasePromptBuilder {
 
   /** 打包输出最终经过所有合法性替换的字符串 */
   public build(): string {
-    let result = getLocalizedContent(this.template)
+    const body = getLocalizedContent(this.template)
+    let result = body
     // 修复：转义 value 中的 {{xxx}}，防止再次被 replaceAll 替换（prompt injection）
     const escapeTemplateVars = (v: string) =>
       (v || '').toString().replace(/\{\{/g, '⦃⦃').replace(/\}\}/g, '⦄⦄')
@@ -41,9 +42,16 @@ export class BasePromptBuilder {
       result = result.replaceAll(`{{${key}}}`, key === 'canon_context' ? markCacheable(safeValue) : safeValue)
     }
 
-    // 自动追加 systemSuffix（始终从内置模板获取，与 renderPrompt 行为对齐）
-    const builtinTemplate = BUILTIN_PROMPTS.find(p => p.key === this.template.key)
-    const suffix = builtinTemplate ? getLocalizedSystemSuffix(builtinTemplate) : undefined
+    // 追加平台基础与内置任务输出格式，与 renderPrompt 行为对齐。
+    const suffix = getEffectiveSystemSuffix(this.template)
+    const scopeFields = ['writing_style', 'review_focus']
+    for (const field of scopeFields) {
+      const value = this.variables[field]?.trim()
+      const marker = '{{' + field + '}}'
+      if (value && !body.includes(marker) && !suffix.includes(marker)) {
+        result = result + '\n\n' + escapeTemplateVars(value)
+      }
+    }
     if (suffix) {
       let renderedSuffix = suffix
       for (const [key, value] of Object.entries(this.variables)) {
@@ -68,22 +76,17 @@ export class BasePromptBuilder {
 }
 
 /**
- * 长世界观截断：优先保留“世界总览 / 等级体系 / 闯入规则 / 月供”与“关卡体系 / 副本生成规则”，
- * 省略与【人物群像】重复的【人物与势力】段，避免 25K 字设定把 prompt 撑爆或被中段挤掉关卡卡。
+ * 无章节定位时保留开头和末尾，明确告知未覆盖内容。
  */
 export function truncateWorldSetting(text: string, max = 24000): string {
   const src = (text || '').trim()
   if (!src || src.length <= max) return src
 
-  const charStart = src.indexOf('【人物与势力】')
-  const levelStart = src.indexOf('【关卡体系】')
-  if (charStart > 0 && levelStart > charStart) {
-    const head = src.slice(0, charStart).trimEnd()
-    const tail = src.slice(levelStart).trimStart()
-    return `${head}\n\n（中段【人物与势力】已省略，人物设定见【人物群像（静态设定）】）\n\n${tail}`
-  }
-
-  return `${src.slice(0, 6000)}\n\n（中段省略）\n\n${src.slice(-9000)}`
+  const note = '\n\n（世界设定中段超出预算，未纳入本次上下文。）\n\n'
+  if (max <= note.length) return src.slice(0, max)
+  const head = Math.floor((max - note.length) / 2)
+  const tail = max - note.length - head
+  return `${src.slice(0, head)}${note}${src.slice(-tail)}`
 }
 
 /** 规则区是判定唯一口径，必须完整注入；仅在极端超长时截断提示。 */
@@ -104,13 +107,13 @@ export class ChapterPromptBuilder extends BasePromptBuilder {
     return this;
   }
 
-  /** 注入完整世界设定（含关卡卡与试炼副本规则），模板需预留 {{world_setting}} */
+  /** 注入本书世界设定，模板需预留 {{world_setting}} */
   withWorldSetting(worldSetting: string) {
     this.variables.world_setting = truncateWorldSetting(worldSetting)
     return this;
   }
 
-  /** 注入规则区（属性/精神力/伤势/结算判定），模板需预留 {{rulebook}} */
+  /** 注入本书规则，模板需预留 {{rulebook}} */
   withRulebook(rulebook: string) {
     this.variables.rulebook = truncateRulebook(rulebook)
     return this;
@@ -270,6 +273,11 @@ export class ChapterPromptBuilder extends BasePromptBuilder {
  * 审稿/审查专用 Builder
  */
 export class ReviewPromptBuilder extends BasePromptBuilder {
+  withChapterOutline(outline: string) {
+    this.variables.chapter_outline = outline;
+    return this;
+  }
+
   withChapterContent(content: string) {
     this.variables.chapter_content = content;
     return this;
@@ -291,8 +299,8 @@ export class ReviewPromptBuilder extends BasePromptBuilder {
   }
 
   /** 规则区（用于规则合规审查），模板需预留 {{system_rules}} */
-  withSystemRules(rulebook: string) {
-    this.variables.system_rules = truncateRulebook(rulebook)
+  withSystemRules(rulebook: string, prepared = false) {
+    this.variables.system_rules = prepared ? rulebook : truncateRulebook(rulebook)
     return this;
   }
 

@@ -66,6 +66,9 @@ _legacy/
 
 # 本地 AI 工具产物与个人创作数据（绝不入库）
 .tmp/
+/.tmppersona-blind-result/
+/.pnpm-store/
+/.codex/config.toml
 .trae/
 .screenshots/
 .launcher/

@@ -18,9 +18,12 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ToolCallInfo } from '../../../services/agent/agent-engine'
+import { validateMutationPlan, type MutationPlan } from '../../../shared/mutation-plan'
 
 interface Props {
   toolCall: ToolCallInfo
+  initiallyExpanded?: boolean
+  onExpandedChange?: (expanded: boolean) => void
 }
 
 /** 状态图标映射 */
@@ -52,46 +55,65 @@ function statusLabel(status: ToolCallInfo['status'], t: (key: string) => string)
   }
 }
 
-export default function ToolCallBlock({ toolCall }: Props) {
+export default function ToolCallBlock({ toolCall, initiallyExpanded = false, onExpandedChange }: Props) {
   const { t } = useTranslation('panels')
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(initiallyExpanded)
   const { toolName, arguments: args, status, result, error, source } = toolCall
+  const plan = expanded && toolName === 'apply_mutation_plan' ? committedPlan(toolCall) : null
 
   return (
     <div className="tool-call-block">
       {/* 折叠头部 */}
-      <div className="tool-call-header" onClick={() => setExpanded(v => !v)}>
-        <div className="tool-call-icon">
+      <button type="button" className="tool-call-header w-full text-left" aria-expanded={expanded} onClick={() => {
+        setExpanded(!expanded)
+        onExpandedChange?.(!expanded)
+      }}>
+        <span className="tool-call-icon">
           <Wrench size={12} style={{ color: 'var(--color-text-muted)' }} />
-        </div>
+        </span>
 
-        <span className="tool-call-name">{toolCall.displayName ?? toolName}</span>
+        <span className="tool-call-name" title={toolName}>{source === 'builtin'
+          ? t('toolNames.' + toolName, { defaultValue: toolCall.displayName ?? toolName })
+          : toolCall.displayName ?? toolName}</span>
 
         {/* 来源徽章 */}
-        {source && (
+        {source && source !== 'builtin' && (
           <span className={`tool-call-source-badge ${source}`}>
-            {source === 'builtin' ? t('toolCall.builtin') : source === 'mcp' ? 'MCP' : 'Skill'}
+            {source === 'mcp' ? 'MCP' : 'Skill'}
           </span>
         )}
 
         {/* 状态 */}
-        <div className="tool-call-status" style={{ marginLeft: 'auto' }}>
+        <span className="tool-call-status" style={{ marginLeft: 'auto' }}>
           <StatusIcon status={status} />
           <span>{statusLabel(status, t)}</span>
-        </div>
+        </span>
 
         {/* 展开箭头 */}
         <ChevronRight
           size={12}
           className={`tool-call-arrow ${expanded ? 'expanded' : ''}`}
         />
-      </div>
+      </button>
 
       {/* 展开区域 */}
       {expanded && (
         <div className="tool-call-body">
+          {plan && <div className="agent-plan-result">
+            <strong>{plan.intent}</strong>
+            <ol>
+              {plan.steps.map(step => {
+                const outcome = stepOutcome(toolCall, step.id)
+                return <li key={step.id}>
+                  {outcome === 'applied' ? <CheckCircle2 size={13} /> : <span className="agent-plan-step-unapplied" />}
+                  <span>{step.title}</span>
+                  <small>{t('agentThread.planStep.' + outcome)}</small>
+                </li>
+              })}
+            </ol>
+          </div>}
           {/* 参数 */}
-          {Object.keys(args).length > 0 && (
+          {!plan && Object.keys(args).length > 0 && (
             <div className="tool-call-params">
               {JSON.stringify(args, null, 2)}
             </div>
@@ -126,4 +148,17 @@ export default function ToolCallBlock({ toolCall }: Props) {
       )}
     </div>
   )
+}
+
+function committedPlan(toolCall: ToolCallInfo): MutationPlan | null {
+  const input = toolCall.arguments.plan ?? toolCall.arguments
+  return validateMutationPlan(input).valid ? input as MutationPlan : null
+}
+
+function stepOutcome(toolCall: ToolCallInfo, stepId: string): 'applied' | 'skipped' | 'notApplied' {
+  if (toolCall.status !== 'completed') return 'notApplied'
+  if (toolCall.planSteps) return toolCall.planSteps.find(step => step.stepId === stepId)?.status ?? 'notApplied'
+  // Earlier journal entries only contain the author's selected steps.
+  const skipped = toolCall.arguments.skipStepIds
+  return Array.isArray(skipped) && skipped.includes(stepId) ? 'skipped' : 'applied'
 }

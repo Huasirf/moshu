@@ -15,7 +15,7 @@ const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'pa
 const ALLOWED_CONFIG_FIELDS = [
   'genre', 'subGenre', 'targetAudience', 'totalChapters', 'wordsPerChapter',
   'coreOutline', 'worldSetting', 'rulebook', 'goldenFinger', 'protagonistProfile',
-  'globalGuidance', 'writingStyle', 'narrativePOV', 'referenceWorks',
+  'globalGuidance', 'writingStyle', 'reviewGuidance', 'narrativePOV', 'referenceWorks',
 ] as const
 
 export const updateConfigTool = buildAgentTool({
@@ -28,9 +28,7 @@ export const updateConfigTool = buildAgentTool({
       field: {
         type: 'string',
         description: t('agent.tools.updateConfig.fieldDesc'),
-        enum: ['genre', 'subGenre', 'targetAudience', 'totalChapters', 'wordsPerChapter',
-               'coreOutline', 'worldSetting', 'rulebook', 'goldenFinger', 'protagonistProfile',
-               'globalGuidance', 'writingStyle', 'narrativePOV', 'referenceWorks'],
+        enum: [...ALLOWED_CONFIG_FIELDS],
       },
       value: {
         type: 'string',
@@ -59,7 +57,7 @@ export const updateConfigTool = buildAgentTool({
     }
 
     // Narrative settings use the same versioned journal as linked story changes.
-    const contentFields: Record<string, string> = { genre: 'genre', subGenre: 'subGenre', coreOutline: 'synopsis', worldSetting: 'worldbuilding', goldenFinger: 'goldenFinger', protagonistProfile: 'charactersArch', globalGuidance: 'globalGuidance', writingStyle: 'writingStyle', narrativePOV: 'narrativePov' }
+    const contentFields: Record<string, string> = { genre: 'genre', subGenre: 'subGenre', coreOutline: 'synopsis', worldSetting: 'worldbuilding', goldenFinger: 'goldenFinger', protagonistProfile: 'charactersArch', globalGuidance: 'globalGuidance', writingStyle: 'writingStyle', reviewGuidance: 'reviewGuidance', narrativePOV: 'narrativePov' }
     if (contentFields[field]) {
       const fieldName = contentFields[field]
       const chunks: string[] = []

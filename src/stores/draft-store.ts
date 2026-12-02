@@ -62,6 +62,7 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
     try {
       // 直接调用后端 DB 获取列表，返回的结构已经转换为兼容的 DraftMeta 格式
       const list = await ipc.invoke('db:draft-list', chapterNumber)
+      if (useProjectStore.getState().currentProject?.path !== project.path) return
       const metas: DraftMeta[] = list.map((m) => ({
         ...m,
         status: m.status as DraftStatus,

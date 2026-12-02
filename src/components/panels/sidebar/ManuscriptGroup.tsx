@@ -8,6 +8,7 @@ import { ChevronRight, ChevronDown, FileText, FolderOpen, Copy, PenTool } from '
 import { useTranslation } from 'react-i18next'
 import type { FileNode } from '../../../shared/ipc-channels'
 import { ipc } from '../../../services/ipc-client'
+import { useEditorStore } from '../../../stores/editor-store'
 import i18n from '../../../i18n'
 
 import { showSidebarMenu, openChapterFile } from './SidebarShared'
@@ -53,6 +54,7 @@ async function readTitleFromContent(filePath: string, fallback: string): Promise
 
 export default function ManuscriptGroup({ files }: { files: FileNode[]; projectPath: string }) {
   const { t } = useTranslation('panels')
+  const activeTabId = useEditorStore(s => s.activeTabId)
   const [open, setOpen] = useState(true)
   // 文件路径 → 显示名称的映射（异步加载）
   const [titleMap, setTitleMap] = useState<Record<string, string>>({})
@@ -158,8 +160,9 @@ export default function ManuscriptGroup({ files }: { files: FileNode[]; projectP
               renderItem={(f) => {
                 const displayName = getDisplay(f)
                 return (
-                  <div
-                    className="tree-item gap-1.5 cursor-pointer"
+                  <button
+                    type="button" aria-current={activeTabId === f.path ? 'page' : undefined}
+                    className="workbench-book-row w-full text-left tree-item gap-1.5 cursor-pointer"
                     style={{ paddingLeft: 30 }}
                     onClick={() => openChapterFile(f.path, displayName)}
                     onContextMenu={e => showSidebarMenu([
@@ -183,7 +186,7 @@ export default function ManuscriptGroup({ files }: { files: FileNode[]; projectP
                     <span className="text-sm truncate" style={{ color: 'var(--color-text-secondary)' }}>
                       {displayName}
                     </span>
-                  </div>
+                  </button>
                 )
               }}
             />

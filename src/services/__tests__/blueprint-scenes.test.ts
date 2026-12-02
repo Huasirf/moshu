@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest'
+import { linkPlannedScenes } from '../scene-writing-materials'
+import type { AssetData } from '../../../electron/repositories/asset-repository'
 import {
   isScenePlanUsable,
   normalizeScenes,
@@ -85,6 +87,19 @@ describe('normalizeScenes', () => {
 })
 
 describe('renderScenePlan', () => {
+  it('keeps generated beat order and attaches unambiguous materials with chapter-approved excerpts', () => {
+    const stats = normalizeScenes([{ title: '验票', location: '码头', props: ['小刀'], characters: ['检票员'], beats: [
+      { kind: 'thought', viewpoint: '检票员', visibleAction: '他犹豫了一下', words: 50 },
+      { kind: 'dialogue', viewpoint: '检票员', visibleAction: '他催她登船' },
+    ] }], 1000)
+    const assets = [{ entityType: 'location', name: '码头', id: 17 }, { entityType: 'item', name: '小刀', id: 4 }, { entityType: 'item', name: '小刀', id: 7 }] as AssetData[]
+    const [scene] = linkPlannedScenes(stats.scenes, assets, ['检票员'], [{ type: 'location', id: '17', expect: 'enter', excerpt: '铁链刚提起' }])
+    expect(scene.beats?.map(beat => beat.kind)).toEqual(['thought', 'dialogue'])
+    expect(scene.assetRefs).toEqual([
+      { type: 'location', id: '17', expect: 'enter', excerpt: '铁链刚提起' },
+      { type: 'character', id: '检票员', expect: 'appear' },
+    ])
+  })
   it('渲染每场预算与全章区间', () => {
     const { scenes } = normalizeScenes(goodPlan.scenes, 2000)
     const text = renderScenePlan(scenes, 2000)
@@ -127,7 +142,7 @@ describe('splitScenesForPipeline', () => {
   it('场景过少或无预算时退化为单段', () => {
     expect(splitScenesForPipeline([{ title: 'A', words: 1000 }]).rest).toHaveLength(0)
     const noBudget = [{ title: 'A' }, { title: 'B' }, { title: 'C' }, { title: 'D' }]
-    const { first, rest } = splitScenesForPipeline(noBudget as any, 0.5)
+    const { first, rest } = splitScenesForPipeline(noBudget, 0.5)
     expect(first.length).toBe(2)
     expect(rest.length).toBe(2)
   })

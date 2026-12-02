@@ -12,6 +12,8 @@
  *   - 校验器都返回 boolean 或 throw，不修改原对象
  */
 
+import { EVENT_ASSET_FIELD_KEYS, invalidEventAssetField } from '../src/shared/asset-event'
+
 export class ValidationError extends Error {
   constructor(public readonly path: string, public readonly reason: string) {
     super(`[IPC Validation] ${path}: ${reason}`)
@@ -354,7 +356,7 @@ export function validateChapterSearchArgs(v: unknown, path = 'search') {
 // ============================================================
 
 export const VALID_ASSET_TYPES = [
-  'character', 'item', 'location', 'skill', 'faction', 'secret', 'number',
+  'character', 'item', 'location', 'skill', 'faction', 'secret', 'event', 'number',
 ] as const
 export const VALID_ASSET_STATUSES = ['active', 'inactive', 'archived'] as const
 export const VALID_ATTRIBUTE_VALUE_TYPES = ['number', 'enum', 'text'] as const
@@ -387,6 +389,16 @@ export function validateAssetInput(v: unknown, path = 'asset') {
   const typeData = checkOptional(v.typeData, `${path}.typeData`, (t, p) => {
     if (!isObject(t)) throw new ValidationError(p, 'expected object')
     if (JSON.stringify(t).length > MAX_TYPE_DATA_LEN) throw new ValidationError(p, 'too large')
+    if (v.entityType === 'event') {
+      const invalidField = invalidEventAssetField(t)
+      if (invalidField) throw new ValidationError(`${p}.${invalidField}`, 'expected string')
+      for (const key of EVENT_ASSET_FIELD_KEYS) {
+        const value = t[key]
+        if (typeof value === 'string' && value.length > MAX_ASSET_TEXT) {
+          throw new ValidationError(`${p}.${key}`, 'too long')
+        }
+      }
+    }
     return t as Record<string, unknown>
   }) ?? {}
   return {

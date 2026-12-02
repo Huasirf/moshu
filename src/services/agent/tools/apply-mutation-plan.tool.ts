@@ -67,6 +67,9 @@ export const applyMutationPlanTool = buildAgentTool({
       return {
         success: true,
         content: t('agent.tools.applyMutationPlan.applied', { applied, skipped }),
+        planSteps: result.results.flatMap(({ stepId, status }) =>
+          status === 'applied' || status === 'skipped' ? [{ stepId, status }] : [],
+        ),
       }
     } catch (error) {
       return {

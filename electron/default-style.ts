@@ -1,13 +1,10 @@
 /**
- * 平台通用写作风格 — 冷硬求生
- *
- * 每本新项目首次打开时自动写入 style_profiles（仅当表为空），
- * 保证“反 AI 味 / 禁用词 / 开篇三要素”不依赖手工配置。
- * 项目内可在风格档案页另存或切换，不覆盖这里。
+ * 旧版自动播种的「冷硬求生」档案。原始内容仅用于识别旧版种子。
+ * 新版平台使用通用写作基础，用户可在原书明确启用留存的档案。
  */
 
 /** 禁用词 / 禁用句式：按字面匹配，命中即扣分 */
-export const PLATFORM_DEFAULT_RULES: string[] = [
+const LEGACY_STYLE_RULES: string[] = [
   '不是', '而是', '与其说', '不如说', '这就够了', '仅此而已', '如此而已',
   '事实上', '本质上', '客观上', '毋庸置疑', '不容置疑',
   '瞳孔骤缩', '指节发白', '摩挲', '后槽牙', '百丈', '空气中弥漫着', '令人作呕',
@@ -22,7 +19,7 @@ export const PLATFORM_DEFAULT_RULES: string[] = [
 ]
 
 /** 注入写稿提示词的风格约束（≤4000 字） */
-export const PLATFORM_DEFAULT_HINT = `【平台通用·冷硬求生文风】
+const LEGACY_STYLE_HINT = `【平台通用·冷硬求生文风】
 1. 开篇第一句必须给“地名+具体地点+时间”三要素，不许从天气、声音、动作起手。
 2. 日常段不超过两段，每段只承担一个信息；日常结束立刻进异常。
 3. 每章至少一句主角口语（对话、自语、心里骂），禁止全章只做动作不说话。
@@ -41,9 +38,8 @@ export const PLATFORM_DEFAULT_HINT = `【平台通用·冷硬求生文风】
 16. 句长压到26字以内，≤12字短句占22%以上；段落1—5行。
 17. 开篇章按五拍走：现实日常→异变降临→规则宣告→第一个选择→落地清点；规则宣告用【】分条，不解释、不弹教程。`
 
-/** 平台默认风格档案 */
-export const PLATFORM_DEFAULT_STYLE = {
+export const LEGACY_DEFAULT_STYLE = {
   name: '平台通用·冷硬求生',
-  rules: PLATFORM_DEFAULT_RULES,
-  promptHint: PLATFORM_DEFAULT_HINT,
+  rules: LEGACY_STYLE_RULES,
+  promptHint: LEGACY_STYLE_HINT,
 }

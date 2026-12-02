@@ -11,6 +11,7 @@ import zhCNPages from './locales/zh-CN/pages.json'
 import zhCNStores from './locales/zh-CN/stores.json'
 import zhCNSettings from './locales/zh-CN/settings.json'
 import zhCNCommands from './locales/zh-CN/commands.json'
+import zhCNSidebar from './locales/zh-CN/sidebar.json'
 
 export type SupportedLocale = 'zh-CN' | 'en' | 'ru'
 
@@ -30,6 +31,7 @@ const localeLoaders: Record<Exclude<SupportedLocale, 'zh-CN'>, () => Promise<Rec
     stores: (await import('./locales/en/stores.json')).default,
     settings: (await import('./locales/en/settings.json')).default,
     commands: (await import('./locales/en/commands.json')).default,
+    sidebar: (await import('./locales/en/sidebar.json')).default,
   }),
   ru: async () => ({
     common: (await import('./locales/ru/common.json')).default,
@@ -41,6 +43,7 @@ const localeLoaders: Record<Exclude<SupportedLocale, 'zh-CN'>, () => Promise<Rec
     stores: (await import('./locales/ru/stores.json')).default,
     settings: (await import('./locales/ru/settings.json')).default,
     commands: (await import('./locales/ru/commands.json')).default,
+    sidebar: (await import('./locales/ru/sidebar.json')).default,
   }),
 }
 
@@ -85,11 +88,12 @@ const i18nConfig: Parameters<typeof i18n.init>[0] = {
       stores: zhCNStores,
       settings: zhCNSettings,
       commands: zhCNCommands,
+      sidebar: zhCNSidebar,
     },
   },
   lng: 'zh-CN',
   fallbackLng: 'zh-CN',
-  ns: ['common', 'dialogs', 'editors', 'panels', 'layout', 'pages', 'stores', 'settings', 'commands'],
+  ns: ['common', 'dialogs', 'editors', 'panels', 'layout', 'pages', 'stores', 'settings', 'commands', 'sidebar'],
   defaultNS: 'common',
   interpolation: {
     escapeValue: false,

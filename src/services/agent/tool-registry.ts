@@ -28,8 +28,11 @@ export interface ToolInputSchema {
 
 /** Tool 执行产物（Agent 创建/修改的文件等） */
 export interface ToolArtifact {
-  type: 'file_created' | 'file_modified' | 'workflow_started' | 'tab_opened' | 'story_revision'
+  type: 'file_created' | 'file_modified' | 'workflow_started' | 'tab_opened' | 'story_revision' | 'chapter_expansion' | 'chapter_draft'
+  projectPath?: string
+  draftId?: number
   revisionId?: string
+  proposalId?: string
   /** 文件路径或资源标识 */
   path?: string
   /** 显示名称 */
@@ -44,6 +47,7 @@ export interface ToolResult {
   content: string
   /** 执行产物列表（可选） */
   artifacts?: ToolArtifact[]
+  planSteps?: Array<{ stepId: string; status: 'applied' | 'skipped' }>
   /** 错误信息（失败时） */
   error?: string
 }
@@ -52,6 +56,15 @@ export interface ToolResult {
 
 /** Tool 来源分类 */
 export type ToolSource = 'builtin' | 'mcp' | 'skill'
+
+export interface AgentToolContext {
+  signal?: AbortSignal
+  modelId?: string
+  chapterNumber?: number
+  draftId?: number
+  lockEditor?: boolean
+  selectionId?: string
+}
 
 /** Agent Tool 接口 — 所有种类的 Tool 都实现此接口 */
 export interface AgentTool {
@@ -70,7 +83,7 @@ export interface AgentTool {
   /** 是否为只读操作 */
   isReadOnly: boolean
   /** 执行函数 */
-  execute: (args: Record<string, unknown>, context?: { signal?: AbortSignal; modelId?: string }) => Promise<ToolResult>
+  execute: (args: Record<string, unknown>, context?: AgentToolContext) => Promise<ToolResult>
   /** 可选的用户友好名称（UI 显示用，比 name 更可读） */
   userFacingName?: string
 }

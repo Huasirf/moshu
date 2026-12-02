@@ -11,6 +11,7 @@
 import i18n from '../i18n'
 import { ipc } from './ipc-client'
 import { writeCoreContent } from './moshu-protocol'
+import { countDraftWords } from './text-integrity'
 
 export interface PersistResult {
   success: boolean
@@ -28,7 +29,7 @@ export async function persistEditorContent(filePath: string, text: string): Prom
   try {
     const draftId = parseDraftIdFromPath(filePath)
     if (draftId !== null) {
-      const res = await ipc.invoke('db:draft-update-content', draftId, text, text.length)
+      const res = await ipc.invoke('db:draft-update-content', draftId, text, countDraftWords(text))
       return res?.success === false
         ? { success: false, error: res.error || i18n.t('failed', { ns: 'common' }) }
         : { success: true }

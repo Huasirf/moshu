@@ -199,7 +199,9 @@ export async function buildCanonContext(params: BuildCanonContextParams): Promis
   const currentChapter = params.chapterNumber
   const [timeline, summariesRaw, plotLinesRaw, factsRaw, canonCharStates, arcSummaries] = await Promise.all([
     canonStore.getTimeline(Math.max(0, currentChapter - 1)),
-    canonStore.getRecentSummaries(recentSummaryCount),
+    currentChapter > 1 && recentSummaryCount > 0
+      ? canonStore.getSummariesInRange(Math.max(1, currentChapter - recentSummaryCount), currentChapter - 1)
+      : Promise.resolve([]),
     canonStore.getActivePlotLines(),
     canonStore.getFacts(),
     canonStore.getAllCharacterStates(),

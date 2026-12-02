@@ -102,7 +102,7 @@ export class OpenAIProvider implements ILLMProvider {
           return { ok: false as const, error: httpErrorMessage('API 调用失败', res, await res.text()) }
         }
         return { ok: true as const, data: await res.json() as ChatCompletion }
-      })
+      }, { external: opts.signal })
       let result = await run()
       // 部分中转网关不认识 thinking / reasoning_effort：去掉思考参数重试一次，避免整条生成失败
       if (!result.ok && (body.thinking || body.reasoning_effort) && /thinking|reasoning/i.test(result.error)) {

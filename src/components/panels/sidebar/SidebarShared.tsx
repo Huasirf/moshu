@@ -52,6 +52,7 @@ export function activateOnKey(e: React.KeyboardEvent, action: () => void) {
 // ===== 辅助打开文件函数 =====
 
 import { useEditorStore } from '../../../stores/editor-store'
+import { useLayoutStore } from '../../../stores/layout-store'
 import { ipc } from '../../../services/ipc-client'
 
 /** 打开架构文件（带 AI 生成工具栏；若 tab 已存在则刷新内容） */
@@ -84,6 +85,10 @@ export async function openArchFile(filePath: string, name: string) {
 
 /** 打开内置编辑器 */
 export function openBuiltinEditor(id: string, name: string, type: 'chapter-card' | 'character' | 'world-building') {
+  if (type === 'chapter-card') {
+    useLayoutStore.getState().openReference('blueprint-editor', null)
+    return
+  }
   useEditorStore.getState().openFile({ id, name, type })
 }
 

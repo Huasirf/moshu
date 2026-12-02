@@ -47,6 +47,39 @@ function applyProxyConfig() {
   } catch { /* 忽略 */ }
 }
 
+export async function generateAuthorReply(model: ModelProfile, messages: ChatMessage[], signal: AbortSignal, maxTokens?: number,
+  responseFormat?: { type: string }) {
+  applyProxyConfig()
+  const provider = LLMFactory.getProvider(model)
+  const payload = prepareMessages(model, messages)
+  const options = {
+    temperature: model.temperature,
+    maxTokens: maxTokens ?? Math.min(model.maxTokens || 2048, 4096),
+    thinking: resolveThinkingLevel(model, false),
+    responseFormat, signal,
+  }
+  const failure = (message: string) => {
+    const httpStatus = /^API 调用失败\s*[（(](\d{3})[）)]/u.exec(message)?.[1]
+    return new Error(httpStatus === '401' || httpStatus === '403' ? 'AUTHOR_MODEL_AUTH' :
+      httpStatus === '402' ? 'AUTHOR_MODEL_BALANCE' : httpStatus === '429' ? 'AUTHOR_MODEL_RATE_LIMITED' : 'AUTHOR_MODEL_FAILED')
+  }
+  if (responseFormat && model.provider === 'deepseek' && model.protocol === 'openai') {
+    const result = await provider.generate(model, payload, options)
+    signal.throwIfAborted()
+    if (!result.success) throw failure(result.error ?? '')
+    if (!result.content.trim()) throw new Error('AUTHOR_MODEL_EMPTY')
+    return { text: result.content, usage: result.usage }
+  }
+  return new Promise<{ text: string; usage?: { promptTokens: number; completionTokens: number; totalTokens: number } }>((resolve, reject) => {
+    provider.generateStream(model, payload, {
+      ...options,
+      onChunk: () => {},
+      onDone: (text, usage) => resolve({ text, usage }),
+      onError: message => reject(failure(message)),
+    }).then(() => reject(new Error('AUTHOR_MODEL_EMPTY')), reject)
+  })
+}
+
 export function registerLLMController() {
   ipcMain.handle('llm:ollama-models', async (_event, baseUrl: string, apiKey?: string) => {
     try {

@@ -18,7 +18,7 @@ import type { AssetData, AssetEntityType } from '../../../../electron/repositori
 
 type Filter = 'all' | AssetEntityType
 
-const FILTERS: Filter[] = ['all', 'character', 'item', 'location', 'skill', 'faction', 'secret', 'number']
+const FILTERS: Filter[] = ['all', 'character', 'item', 'location', 'skill', 'faction', 'secret', 'event', 'number']
 
 const STATUS_COLOR: Record<string, string> = {
   active: 'rgb(34,197,94)',

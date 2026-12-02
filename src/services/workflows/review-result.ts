@@ -58,11 +58,15 @@ export function normalizeReviewResult(raw: unknown): ReviewResult | null {
   for (const entry of list) {
     if (!entry || typeof entry !== 'object') continue
     const it = entry as Record<string, unknown>
+    const category = it.category ?? it.dimension ?? it.type
+    const description = it.description ?? it.desc ?? it.detail ?? it.issue
+    if (!(typeof category === 'string' && category.trim()) &&
+        !(typeof description === 'string' && description.trim())) continue
     items.push({
-      category: String(it.category ?? it.dimension ?? it.type ?? ''),
+      category: typeof category === 'string' ? category : '',
       severity: normalizeSeverity(it.severity ?? it.level),
       quote: typeof it.quote === 'string' ? it.quote : undefined,
-      description: String(it.description ?? it.desc ?? it.detail ?? it.issue ?? ''),
+      description: typeof description === 'string' ? description : '',
     })
   }
   if (items.length === 0) return null

@@ -17,9 +17,11 @@ import type { BlueprintData } from '../../../electron/repositories/blueprint-rep
  */
 export async function markDownstreamBlueprintsStale(
   editedChapter: number,
-  options: { window?: number } = {},
+  options: { window?: number; projectPath?: string } = {},
 ): Promise<number[]> {
-  const blueprints: BlueprintData[] = await ipc.invoke('db:blueprint-get-all')
+  const blueprints: BlueprintData[] = options.projectPath === undefined
+    ? await ipc.invoke('db:blueprint-get-all')
+    : await ipc.invoke('db:blueprint-get-all', options.projectPath)
   const chapters = computeStaleChapters({
     editedChapter,
     existingChapters: blueprints.map((bp) => bp.chapterNumber),
@@ -27,7 +29,9 @@ export async function markDownstreamBlueprintsStale(
   })
   if (chapters.length === 0) return []
 
-  const result = await ipc.invoke('db:blueprint-mark-stale', chapters)
+  const result = options.projectPath === undefined
+    ? await ipc.invoke('db:blueprint-mark-stale', chapters)
+    : await ipc.invoke('db:blueprint-mark-stale', chapters, options.projectPath)
   if (!result.success) throw new Error(result.error || 'BLUEPRINT_STALE_FAILED')
   return chapters
 }

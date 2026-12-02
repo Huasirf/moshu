@@ -1,0 +1,58 @@
+.chapter-reference {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--color-text);
+  background: var(--color-sidebar);
+  font-size: 13px;
+}
+.chapter-ref-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 41px;
+  padding: 0 13px;
+  border-bottom: 1px solid var(--color-border);
+}
+.chapter-ref-bar > svg, .chapter-ref-select > svg { color: var(--color-text-muted); flex: none; }
+.chapter-ref-bar h2 { font-size: 13px; font-weight: 600; margin: 0; flex: 1; }
+.chapter-ref-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 7px 8px; border-bottom: 1px solid var(--color-border); }
+.chapter-ref-tabs button, .chapter-ref-scope button { font: inherit; font-size: 12px; border-radius: 5px; color: var(--color-text-secondary); padding: 4px 6px; }
+.chapter-ref-tabs button[aria-selected="true"], .chapter-ref-scope button[aria-pressed="true"] {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-accent) 13%, var(--color-panel));
+  font-weight: 600;
+}
+.chapter-ref-tabs button:hover, .chapter-ref-scope button:hover { background-color: var(--color-hover); }
+.chapter-ref-select { display: flex; align-items: center; gap: 6px; padding: 5px 11px; border-bottom: 1px solid var(--color-border); }
+.chapter-ref-select select { min-width: 0; max-width: 100%; font: inherit; font-size: 12px; color: var(--color-text-secondary); background-color: var(--color-sidebar); padding: 3px; }
+.chapter-ref-body { min-height: 0; flex: 1; overflow: auto; padding: 14px 13px 24px; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.chapter-ref-heading h2 { margin: 0; font-size: 16px; line-height: 1.5; font-weight: 600; }
+.chapter-ref-heading > div, .chapter-ref-section small, .chapter-ref-detail small { color: var(--color-text-muted); font-size: 11px; }
+.chapter-ref-heading { margin-bottom: 16px; }
+.chapter-ref-section, .chapter-ref-detail {
+  background: var(--color-panel);
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  margin-bottom: 9px;
+  padding: 10px 11px;
+  line-height: 1.65;
+}
+.chapter-ref-section h3 { font-size: 12px; font-weight: 600; margin: 0 0 6px; }
+.chapter-ref-section > div, .chapter-ref-section p, .chapter-ref-detail p { white-space: pre-line; color: var(--color-text-secondary); margin: 0; }
+.chapter-ref-section .assistant-content { white-space: normal; }
+.chapter-ref-scenes { list-style: decimal; margin: 0; padding-left: 18px; }
+.chapter-ref-scenes li + li { margin-top: 10px; }
+.chapter-ref-scenes strong { font-weight: 600; color: var(--color-text); }
+.chapter-ref-scenes small, .chapter-ref-detail small { margin-inline-start: 6px; }
+.chapter-ref-detail summary { font-weight: 500; cursor: pointer; }
+.chapter-ref-detail[open] summary { margin-bottom: 6px; }
+.chapter-ref-section blockquote { margin: 6px 0; color: var(--color-text-secondary); padding-inline-start: 9px; border-inline-start: 2px solid var(--color-border); white-space: pre-wrap; }
+.chapter-ref-action, .chapter-ref-search, .chapter-ref-scope { display: flex; align-items: center; gap: 5px; }
+.chapter-ref-action { color: var(--color-accent); font-size: 12px; }
+.chapter-ref-search { margin: 8px 0 12px; padding: 5px 7px; color: var(--color-text-muted); border: 1px solid var(--color-border); border-radius: 5px; }
+.chapter-ref-search input { width: 100%; min-width: 0; background: transparent; font-size: 12px; color: var(--color-text); }
+.chapter-ref-notice { margin: 8px 2px; font-size: 12px; line-height: 1.65; color: var(--color-text-muted); }
+.chapter-reference > .chapter-ref-notice { margin: 16px 13px; }

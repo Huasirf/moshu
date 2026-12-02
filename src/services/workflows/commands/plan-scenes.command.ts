@@ -15,6 +15,8 @@ import {
 import { isWorkflowCancelled } from '../workflow-errors'
 import type { ChapterInfo } from '../chapter-workflow'
 import type { BlueprintData } from '../../../../electron/repositories/blueprint-repository'
+import { linkPlannedScenes } from '../../scene-writing-materials'
+import { EVENT_ASSET_FIELDS } from '../../../shared/asset-event'
 import sceneSkillPrompt from '../../prompts/skills/blueprint-scenes.md?raw'
 
 /**
@@ -56,11 +58,28 @@ export class PlanScenesCommand extends BaseWorkflowCommand<ScenePlanStats | null
 
     callbacks.log(`🗂 第${n}章场景拆解（目标 ${wordsTarget} 字）...`)
 
-    const [timeline, characterStates, foreshadowing] = await Promise.all([
+    const [timeline, characterStates, foreshadowing, assets, characters] = await Promise.all([
       readChapterNotesTimeline(n),
       readCharacterStatesText(),
       buildOpenForeshadowingText(n),
+      ipc.invoke('db:asset-list').catch(() => []),
+      ipc.invoke('db:character-get-all').catch(() => []),
     ])
+    const namedInChapter = [bp.title, bp.purpose, bp.keyEvents, bp.userGuidance].join('\n')
+    const explicitRefs = new Set((bp.assetRefs ?? []).map(ref => ref.type + ':' + ref.id))
+    const isPinnedEvent = (asset: typeof assets[number]) =>
+      asset.entityType === 'event' && (explicitRefs.has(asset.entityType + ':' + asset.id) || namedInChapter.includes(asset.name))
+    const assetsForPlan = assets.filter(a => a.entityType === 'item' || a.entityType === 'location' || isPinnedEvent(a))
+    const rank = (a: typeof assets[number]) => explicitRefs.has(a.entityType + ':' + a.id) ? 2 : namedInChapter.includes(a.name) ? 1 : 0
+    const catalog = assetsForPlan.sort((a, b) => rank(b) - rank(a)).slice(0, 60)
+      .map(a => {
+        if (a.entityType !== 'event') return [a.entityType, a.name].join(' · ')
+        const details = EVENT_ASSET_FIELDS
+          .map(field => [field.key, a.typeData?.[field.key]] as const)
+          .filter(([, value]) => typeof value === 'string' && value.trim())
+          .map(([key, value]) => `${key}: ${value}`)
+        return ['event · ' + a.name, a.summary, a.description, ...details].filter(Boolean).join('\n  ')
+      }).join('\n')
 
     const prompt = [
       sceneSkillPrompt,
@@ -94,6 +113,9 @@ export class PlanScenesCommand extends BaseWorkflowCommand<ScenePlanStats | null
       '## 未回收伏笔（本章若要回收，安排进对应场景的 goal）',
       foreshadowing || '（无）',
       '',
+      '## 书内素材（地点/物件在 location/props 使用原名；事件全貌只供本步规划参考，不要逐字搬进场景）',
+      catalog || '（暂无相关素材）',
+      '',
       `请输出 JSON：{"scenes":[...]}，共 3–5 场，sum(scenes.words) 必须落在 ${wordsTarget} 字的 -10%~+15% 内（即 ${Math.round(wordsTarget * 0.9)}–${Math.round(wordsTarget * 1.15)} 字）。`,
     ].join('\n')
 
@@ -108,6 +130,7 @@ export class PlanScenesCommand extends BaseWorkflowCommand<ScenePlanStats | null
         this.modelId,
       )
       stats = normalizeScenes(parseScenePlan(raw), wordsTarget)
+      stats.scenes = linkPlannedScenes(stats.scenes, assets, characters.map(c => c.name), bp.assetRefs ?? [])
     } catch (e) {
       if (isWorkflowCancelled(e) || context.cancelled) throw e
       const msg = e instanceof Error ? e.message : String(e)
@@ -130,14 +153,13 @@ export class PlanScenesCommand extends BaseWorkflowCommand<ScenePlanStats | null
 
     // 写回蓝图：保留原有全部字段，只替换 scenes
     try {
-      await ipc.invoke('db:blueprint-upsert', {
-        ...bp,
-        scenes: stats.scenes,
-      })
+      const saved = await ipc.invoke('db:blueprint-commit', [{ ...bp, scenes: stats.scenes }], [], [bp], project.path)
+      if (!saved.success) throw new Error(saved.error || 'BLUEPRINT_SAVE_FAILED')
       this.notifyRefresh(['blueprints'])
       callbacks.log(`  💾 已写入第${n}章场景表`)
     } catch (e) {
-      callbacks.log(`  ⚠️ 场景表写回失败（本次写稿仍使用拆解结果）：${String(e)}`)
+      callbacks.log(`  ⚠️ 场景表未保存：${String(e)}`)
+      if (useProjectStore.getState().currentProject?.path !== project.path || /BLUEPRINT_CONFLICT|PROJECT_CLOSED|PROJECT_MISMATCH|PROJECT_CHANGED/i.test(String(e))) throw e
     }
 
     this.result = stats

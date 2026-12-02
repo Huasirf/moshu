@@ -1,10 +1,6 @@
 /**
- * 世界设定切片 — 按当前章节只取相关规则与关卡卡
- *
- * 全书 worldSetting 会随章节增长到几万字（关卡卡、人物势力、月供、副本规则）。
- * 每章把整份设定塞进 prompt 既超预算，也会稀释当前任务。这里按固定小节
- * 提取「世界总览 + 颜色表 + 等级/1/4 + 闯入匹配 + 当前关卡卡 + 副本结算」，
- * 其余内容只留一行索引；后续章节再按蓝图里的关卡名自动命中对应卡片。
+ * 世界设定优先使用书内原文。超长文档优先纳入标题在章纲中明确出现的条目。
+ * 当旧书明确使用关卡卡格式时，保留按卡片命中的旧书兼容路径。
  */
 
 export interface WorldSettingChapterInfo {
@@ -101,6 +97,32 @@ function cardIndex(cards: TrialCard[]): string {
     .join('\n')
 }
 
+function genericSlice(src: string, query: string, maxChars: number): string {
+  if (src.length <= maxChars) return src
+  const sections = src.split(/(?=^#{1,6}\s+|^【[^】\n]+】\s*$)/m).filter(Boolean)
+  const matches = sections.filter(section => {
+    const heading = section.split('\n', 1)[0]
+      .replace(/^(?:#+\s*|【)|】$/g, '')
+      .replace(/^(?:[零一二三四五六七八九十\d]+[、.．]\s*)/, '')
+      .trim()
+    return heading.length >= 2 && heading.length <= 80 && query.includes(heading)
+  })
+  const notice = '\n\n（世界设定部分条目超出预算，未纳入本次上下文。仅就已提供材料核对。）'
+  const candidates = [...new Set([...matches, ...sections])]
+  const budget = maxChars - notice.length
+  const selected: string[] = []
+  let remaining = budget
+  for (const section of candidates) {
+    const clean = section.trim()
+    if (!clean) continue
+    if (clean.length > remaining) continue
+    selected.push(clean)
+    remaining -= clean.length + 2
+  }
+  if (!selected.length) selected.push((candidates[0] ?? src).slice(0, budget).trimEnd())
+  return selected.join('\n\n') + notice
+}
+
 export function buildWorldSettingSlice(
   worldSetting: string,
   chapterInfo: WorldSettingChapterInfo,
@@ -110,6 +132,9 @@ export function buildWorldSettingSlice(
   if (!src) return ''
   const maxCards = Math.max(0, options.maxCards ?? 2)
   const maxChars = Math.max(3000, options.maxChars ?? 12000)
+  const query = chapterQuery(chapterInfo)
+  const cards = parseCards(src)
+  if (cards.length === 0 || !src.includes('【关卡体系】')) return genericSlice(src, query, maxChars)
 
   const overview = sliceBetween(src, SECTION_OVERVIEW, [SECTION_COLOR_TABLE, SECTION_LEVELS])
   const colorTable = sliceBetween(src, SECTION_COLOR_TABLE, [SECTION_LEVELS, SECTION_ENTRY, SECTION_MONTHLY])
@@ -117,8 +142,6 @@ export function buildWorldSettingSlice(
   const entry = sliceBetween(src, SECTION_ENTRY, [SECTION_MONTHLY, '【人物与势力】', '【关卡体系】'])
   const generation = sliceBetween(src, SECTION_GENERATION, ['### 关卡11：', '### 关卡12：'])
 
-  const cards = parseCards(src)
-  const query = chapterQuery(chapterInfo)
   const selected = cards
     .map((card) => ({ card, score: query.includes(card.name) ? card.name.length + 10 : 0 }))
     .filter((x) => x.score > 0)
@@ -131,7 +154,7 @@ export function buildWorldSettingSlice(
   blocks.push('【本章相关世界设定切片（非全书全文；未列出的内容按需遵守正史与规则区）】')
   if (overview) blocks.push(`## 世界总览（节选）\n${clip(overview, 1500)}`)
   if (colorTable) blocks.push(`## 试炼颜色与类型总表\n${clip(colorTable, 1400)}`)
-  if (levels) blocks.push(`## 等级、1/4铁律与心识派生\n${clip(levels, 2200)}`)
+  if (levels) blocks.push(`${SECTION_LEVELS}\n${clip(levels, 2200)}`)
   if (entry) blocks.push(`## 闯入、匹配与颜色规则\n${clip(entry, 1000)}`)
 
   if (selected.length > 0) {
@@ -147,5 +170,6 @@ export function buildWorldSettingSlice(
 
   const out = blocks.filter(Boolean).join('\n\n')
   if (out.length <= maxChars) return out
-  return `${out.slice(0, maxChars).trimEnd()}\n\n（世界设定切片已按预算截断；未列出的关卡卡以蓝图与规则区为准）`
+  const notice = '\n\n（部分世界设定超出预算，未纳入本次上下文。）'
+  return `${out.slice(0, maxChars - notice.length).trimEnd()}${notice}`
 }

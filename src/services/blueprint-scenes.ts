@@ -7,6 +7,9 @@
  * - 写稿时把场景表渲染成「按场推进 + 每场预算」的强约束文本。
  */
 
+import type { AssetRef } from '../../electron/repositories/asset-repository'
+import { readSceneBeats, type BeatKind, type SceneBeat } from '../shared/scene-beat'
+
 export interface ChapterScene {
   id?: string
   title: string
@@ -25,6 +28,11 @@ export interface ChapterScene {
   change?: 'none' | 'small' | 'big'
   /** 环境描写句数上限：0=不写，1=一句带过，3=最多三句 */
   envQuota?: number
+  assetRefs?: AssetRef[]
+  beats?: SceneBeat[]
+  planOrigin?: 'author' | 'model'
+  /** Resolved writing-only excerpts. Populated for a generation request, never by the planner. */
+  materials?: string[]
 }
 
 /** 蓝图里 scenes 的宽松结构（title 可能缺失，旧数据用 summary 兜底） */
@@ -42,12 +50,15 @@ export interface SceneLike {
   bigSceneId?: string
   change?: string
   envQuota?: number
+  assetRefs?: AssetRef[]
+  beats?: SceneBeat[]
+  planOrigin?: 'author' | 'model'
 }
 
 /** 把 blueprints.scenes_json 里的宽松结构转成写稿用的 ChapterScene[] */
 export function toChapterScenes(list: SceneLike[] | undefined | null): ChapterScene[] {
   if (!Array.isArray(list)) return []
-  return list.map((scene, index) => ({
+  return list.filter(scene => scene && typeof scene === 'object').map((scene, index) => ({
     id: scene.id || `s${index + 1}`,
     title: scene.title || scene.summary || `场景${index + 1}`,
     goal: scene.goal,
@@ -60,6 +71,9 @@ export function toChapterScenes(list: SceneLike[] | undefined | null): ChapterSc
     bigSceneId: typeof scene.bigSceneId === 'string' && scene.bigSceneId.trim() ? scene.bigSceneId.trim() : undefined,
     change: scene.change === 'none' || scene.change === 'small' || scene.change === 'big' ? scene.change : undefined,
     envQuota: Number.isFinite(Number(scene.envQuota)) && Number(scene.envQuota) >= 0 ? Math.round(Number(scene.envQuota)) : undefined,
+    assetRefs: Array.isArray(scene.assetRefs) ? scene.assetRefs : undefined,
+    beats: readSceneBeats(scene.beats),
+    planOrigin: scene.planOrigin,
   }))
 }
 
@@ -175,6 +189,8 @@ export function normalizeScenes(rawList: unknown[], target: number): ScenePlanSt
       bigSceneId: String(raw.bigSceneId ?? raw.big_scene_id ?? '').trim() || undefined,
       change: ['none', 'small', 'big'].includes(String(raw.change)) ? (String(raw.change) as ChapterScene['change']) : undefined,
       envQuota: Number.isFinite(Number(raw.envQuota)) && Number(raw.envQuota) >= 0 ? Math.round(Number(raw.envQuota)) : undefined,
+      beats: readSceneBeats(raw.beats),
+      planOrigin: 'model',
     }
     scenes.push(scene)
   })
@@ -256,6 +272,8 @@ export function splitScenesForPipeline(
  * 渲染成写稿 prompt 使用的「场景预算表」。
  * 没有 scenes 时返回空串，调用方按旧路径（仅 keyEvents）走。
  */
+const beatKindNames: Record<BeatKind, string> = { action: '事件/动作', dialogue: '对白', setting: '场景', thought: '心理', memory: '回忆', transition: '过渡' }
+
 export function renderScenePlan(scenes: ChapterScene[], target: number): string {
   if (!scenes || scenes.length === 0) return ''
   const budget = scenes.reduce((sum, s) => sum + (s.words || 0), 0)
@@ -273,11 +291,17 @@ export function renderScenePlan(scenes: ChapterScene[], target: number): string 
     if (scene.location) lockParts.push(`地点=${scene.location}`)
     if (scene.bigSceneId) lockParts.push(`大场景=${scene.bigSceneId}`)
     if (scene.change === 'none') lockParts.push('切换=不切换（沿用上一场的环境，禁止重复描写）')
-    else if (scene.change === 'small') lockParts.push('切换=小场景切换（只用一句带过，如「整间屋子里安静得只能听见自己的呼吸声」）')
+    else if (scene.change === 'small') lockParts.push('切换=小场景切换（简述当前视角能观察到的变化）')
     else if (scene.change === 'big') lockParts.push('切换=大场景切换（可写环境，但不得超过配额）')
     if (scene.envQuota !== undefined) lockParts.push(`环境配额=${scene.envQuota} 句`)
     if (lockParts.length) parts.push(`场景锁定：${lockParts.join('；')}`)
     lines.push(`- ${parts.join('｜')}`)
+    for (const material of scene.materials ?? []) lines.push('  本场素材：' + material)
+    for (const [index, beat] of (scene.beats ?? []).entries()) {
+      const POV = beat.viewpoint ? '视角=' + beat.viewpoint : '沿用本场视角'
+      const budget = beat.words ? '；参考篇幅=' + beat.words + '字' : ''
+      lines.push(`  节拍${index + 1}·${beatKindNames[beat.kind]}｜${POV}${budget}｜可向读者写出：${beat.visibleAction || '沿用本场已明确的行动'}`)
+    }
   })
   lines.push(
     `写作要求：严格按场景顺序推进，每场写足其预算后立即进入下一场；全章合计落在 ${Math.round(target * 0.95)}–${normalMax} 字（不得低于 ${Math.round(target * 0.9)}，不得超过 ${Math.round(target * 1.3)}）。场景之间用空行分场，不要写「场景一」之类的小标题。`,

@@ -1,8 +1,10 @@
 import { create } from 'zustand'
 import { ipc } from '../services/ipc-client'
+import { clearProjectCustomPrompts, loadProjectCustomPrompts } from '../services/prompt-templates'
 import type { ProjectData, NovelConfig, FileNode, ProjectRegistryEntry } from '../shared/ipc-channels'
 import { alertError } from '../components/ui/AlertDialog'
 import i18n from '../i18n'
+import { useWorkflowStore } from './workflow-store'
 
 /**
  * 从 currentProject 中提取纯净的 ProjectData 字段，
@@ -106,9 +108,14 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
   loading: false,
 
   createProject: async (config) => {
+    if (get().loading) return false
+    if (get().currentProject && useWorkflowStore.getState().hasActiveRun()) {
+      alertError(i18n.t('inspector.waitForWorkflow', { ns: 'panels' }))
+      return false
+    }
     set({ loading: true })
     try {
-      const result = await ipc.invoke('project:create', config)
+      const result = await ipc.invoke('project:create', config, true)
       if (!result.success) {
         console.error('[Project] 创建失败:', result.error)
         alertError(result.error ?? i18n.t('project.unknownError', { ns: 'stores' }), { title: i18n.t('project.createFailed', { ns: 'stores' }) })
@@ -116,7 +123,8 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       }
       // 使用主进程返回的实际项目路径（跨平台安全，避免路径分隔符问题）
       const projectDir = result.projectPath ?? `${config.path}/${config.name}`
-      return get().openProject(projectDir)
+      set({ loading: false })
+      return await get().openProject(projectDir)
     } catch (e) {
       console.error('[Project] createProject 异常:', e)
       alertError(String(e), { title: i18n.t('project.createError', { ns: 'stores' }) })
@@ -128,6 +136,11 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
 
 
   openProject: async (projectPath) => {
+    if (get().loading) return false
+    if (get().currentProject && useWorkflowStore.getState().hasActiveRun()) {
+      alertError(i18n.t('inspector.waitForWorkflow', { ns: 'panels' }))
+      return false
+    }
     set({ loading: true })
     // 是否已为切换项目清掉了旧项目的 Tab 与数据（打开失败时据此把界面也回到「无项目」状态）
     let switchedAway = false
@@ -150,10 +163,12 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         const { useEditorStore } = await import('./editor-store')
         useEditorStore.getState().clearTabs()
         await callProjectClosed()
+        clearProjectCustomPrompts()
         switchedAway = true
       }
       const result = await ipc.invoke('project:open', projectPath)
       if (result.success && result.project) {
+        await loadProjectCustomPrompts(result.project.path)
         set({ currentProject: result.project })
         // 加载文件树
         await get().refreshFileTree()
@@ -218,7 +233,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     const project = get().currentProject
     if (!project) return
     const tree = await ipc.invoke('fs:list-dir', project.path)
-    set({ fileTree: tree })
+    if (get().currentProject?.path === project.path) set({ fileTree: tree })
   },
 
   loadRecentProjects: async () => {
@@ -266,6 +281,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
 
   closeProject: () => {
     // 统一清空 Layer 2 Store + 编辑器 Tab
+    clearProjectCustomPrompts()
     callProjectClosed()
     set({ currentProject: null, fileTree: [] })
   },

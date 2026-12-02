@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next'
 import type { DraftMeta } from '../../../stores/draft-store'
 import { useDraftStore, readDraftBody } from '../../../stores/draft-store'
 import { useEditorStore } from '../../../stores/editor-store'
+import { useProjectStore } from '../../../stores/project-store'
 import { confirm } from '../../ui/Confirm'
 import { DRAFT_STATUS_LABEL, DRAFT_STATUS_COLOR } from '../../../shared/draft-status'
 import { showSidebarMenu } from './SidebarShared'
@@ -242,13 +243,17 @@ function DraftItem({
   t: (key: string, opts?: Record<string, unknown>) => string
 }) {
   /** 打开草稿到编辑器 */
+  const active = useEditorStore(s => s.activeTabId === draft.filePath)
   const openDraft = async () => {
+    const projectPath = useProjectStore.getState().currentProject?.path
     const content = await readDraftBody(draft.filePath)
+    if (!projectPath || useProjectStore.getState().currentProject?.path !== projectPath) return
     useEditorStore.getState().openFile({
       id: draft.filePath,
       name: `${chapterTitleText} v${draft.version}`,
       type: 'chapter',
       filePath: draft.filePath,
+      chapterNumber: draft.chapterNumber,
       content,
     })
   }
@@ -265,10 +270,22 @@ function DraftItem({
   }
 
   const isFinalized = draft.status === 'finalized'
+  const writer = draft.writer
+  const writerSnapshot = writer?.snapshotId?.slice(0, 8)
+  const writerLabel = writer
+    ? writer.mode === 'persona'
+      ? `${t('drafts.writerPersona')}${writerSnapshot ? ` ${writerSnapshot}` : ''}`
+      : t('drafts.writerStandard')
+    : ''
+  const writerDetail = writer
+    ? [writer.authorName, writer.model].filter(Boolean).join(' · ')
+    : ''
+  const openTitle = t('drafts.clickToOpenTitle', { title: `${chapterTitleText} v${draft.version}`, status: DRAFT_STATUS_LABEL[draft.status] || draft.status })
 
   return (
-    <div
-      className="relative flex items-center gap-1.5 cursor-pointer hover:bg-[var(--color-hover)]"
+    <button
+      type="button" aria-current={active ? 'page' : undefined}
+      className="workbench-book-row relative w-full flex items-center gap-1.5 cursor-pointer text-left hover:bg-[var(--color-hover)]"
       style={{
         paddingLeft: 50,
         paddingRight: 8,
@@ -301,12 +318,25 @@ function DraftItem({
           onClick: deleteDraft,
         },
       ], e)}
-      title={t('drafts.clickToOpenTitle', { title: `${chapterTitleText} v${draft.version}`, status: DRAFT_STATUS_LABEL[draft.status] || draft.status })}
+      title={writerDetail ? `${openTitle} · ${writerDetail}` : openTitle}
     >
       <FileText size={10} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
       <span className="text-xs flex-1 truncate" style={{ color: 'var(--color-text-secondary)' }}>
         {t('drafts.draftVersion', { version: draft.version })}
       </span>
+      {writer && (
+        <span
+          className="text-[0.65rem] flex-shrink-0 rounded px-1"
+          style={{
+            color: writer.mode === 'persona' ? 'var(--color-accent)' : 'var(--color-text-muted)',
+            background: writer.mode === 'persona' ? 'var(--color-badge-bg)' : 'transparent',
+            border: writer.mode === 'persona' ? '1px solid rgba(var(--color-accent-rgb), 0.25)' : 'none',
+          }}
+          title={writerDetail || writerLabel}
+        >
+          {writerLabel}
+        </span>
+      )}
       {/* 状态标签（始终显示） */}
       <span
         className="text-[0.7rem] flex-shrink-0"
@@ -318,6 +348,6 @@ function DraftItem({
       {isFinalized && (
         <CheckCircle2 size={10} style={{ color: 'var(--color-success)', flexShrink: 0 }} />
       )}
-    </div>
+    </button>
   )
 }

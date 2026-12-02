@@ -5,6 +5,7 @@ import {
   collectTouchedEntities,
   createMutationPlan,
   deriveMutationRisk,
+  MUTATION_ASSET_TYPES,
   validateMutationPlan,
   type MutationStep,
 } from '../mutation-plan'
@@ -31,6 +32,18 @@ describe('MutationPlan 协议', () => {
     expect(plan.affectedChapters).toEqual([4])
     expect(plan.touchedEntities).toContain('林砚')
     expect(plan.needsConfirm).toBe(true)
+  })
+
+  it('允许创建 event 资产并保持其他资产类型兼容', () => {
+    expect(MUTATION_ASSET_TYPES).toContain('event')
+    const plan = createMutationPlan({
+      intent: '登记换票事件',
+      steps: [step({
+        op: 'create_asset',
+        payload: { entityType: 'event', name: '夜半换票', description: '换票经过' },
+      })],
+    })
+    expect(validateMutationPlan(plan)).toEqual({ valid: true, errors: [] })
   })
 
   it('拒绝空步骤与重复 id', () => {

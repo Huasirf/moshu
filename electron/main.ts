@@ -1,10 +1,15 @@
 ﻿import { app, BrowserWindow, shell } from 'electron'
 import { registerIPCHandlers } from './ipc-handlers'
+import { powerMonitor } from 'electron'
 import { registerMCPHandlers } from './mcp/mcp-ipc-bridge'
 import { mcpManager } from './mcp/mcp-manager'
 import { closeProjectDatabase } from './database'
 import { installCloseGuard, deferQuitForFlush } from './window-close-guard'
 import { installIpcSenderGuard, isTrustedSenderUrl } from './ipc-sender-guard'
+import { authorStudio } from './services/author-studio-service'
+import { activeCycle, applyScheduledCycle } from './services/author-cycle'
+import { applyScheduledAuthorRestore } from './services/author-restore-startup'
+import { MOSHU_HOME } from './utils/config-utils'
 
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -24,6 +29,8 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
   : RENDERER_DIST
 
 let win: BrowserWindow | null
+let isQuitting = false
+let authorMaintenanceFinished = false
 
 // 仅测试用途：设置 MOSHU_DEBUG_PORT 时开放 CDP 调试端口，供外部脚本驱动渲染进程。
 // 未设置该环境变量时对正常运行零影响。
@@ -98,6 +105,15 @@ function createWindow() {
 
   // 隐藏默认菜单栏（Windows/Linux）
   win.setMenuBarVisibility(false)
+  const refreshAuthorOnline = () => {
+    if (isQuitting) return
+    const online = BrowserWindow.getAllWindows().some(window => !window.isDestroyed())
+    authorStudio.lifecycle({ online })
+  }
+  win.once('ready-to-show', refreshAuthorOnline)
+  win.on('closed', () => {
+    if (!isQuitting) setImmediate(refreshAuthorOnline)
+  })
 
   // 关窗前先让渲染进程保存未保存的编辑
   installCloseGuard(win)
@@ -122,23 +138,37 @@ app.on('window-all-closed', () => {
 app.on('before-quit', (e) => {
   // 渲染进程还有未保存的编辑：推迟退出，保存完成后会再次发起退出，那时再做下面的清理
   if (deferQuitForFlush(e)) return
+  isQuitting = true
   mcpManager.disconnectAll().catch(() => { /* 退出路径，尽力而为 */ })
+  try { authorStudio.close() } catch { /* 退出时不阻塞其他清理 */ }
   try { closeProjectDatabase() } catch { /* 忽略 */ }
 })
 
 // macOS: 点击 dock 图标重新创建窗口
 app.on('activate', () => {
-  if (isPrimaryInstance && BrowserWindow.getAllWindows().length === 0) {
+  if (isPrimaryInstance && authorMaintenanceFinished && BrowserWindow.getAllWindows().length === 0) {
     createWindow()
   }
 })
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // 已有实例在运行：本进程正在退出，不注册处理器也不建窗口
   if (!isPrimaryInstance) return
+  try { await applyScheduledCycle(MOSHU_HOME) }
+  catch (error) { console.error('[AuthorStudio] Could not switch cultivation cycle', error) }
+  try { await applyScheduledAuthorRestore(activeCycle(MOSHU_HOME).home) }
+  catch (error) { console.error('[AuthorStudio] Could not finish startup restore bookkeeping', error) }
+  authorMaintenanceFinished = true
   // 必须先于任何处理器注册：之后注册的 ipcMain.handle 都会校验调用方是否为本应用页面
   installIpcSenderGuard({ devServerUrl: VITE_DEV_SERVER_URL, rendererDist: RENDERER_DIST })
   registerIPCHandlers()
   registerMCPHandlers()
+  try { authorStudio.research() } catch { console.warn('[AuthorStudio] Scheduler unavailable') }
+  try { authorStudio.life() } catch { console.warn('[AuthorStudio] Diary scheduler unavailable') }
+  try { authorStudio.transfers() } catch { console.warn('[AuthorStudio] Backup scheduler unavailable') }
   createWindow()
+  authorStudio.lifecycle({ online: BrowserWindow.getAllWindows().length > 0, suspended: false })
+  powerMonitor.on('suspend', () => authorStudio.lifecycle({ suspended: true }))
+  powerMonitor.on('resume', () => authorStudio.lifecycle({ suspended: false,
+    online: BrowserWindow.getAllWindows().some(window => !window.isDestroyed()) }))
 })

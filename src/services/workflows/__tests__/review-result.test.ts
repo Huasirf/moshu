@@ -51,6 +51,7 @@ describe('normalizeReviewResult', () => {
     expect(normalizeReviewResult({ summary: '只有总评' })).toBeNull()
     expect(normalizeReviewResult({ items: [] })).toBeNull()
     expect(normalizeReviewResult({ items: [null, 'x'] })).toBeNull()
+    expect(normalizeReviewResult({ items: [{}, { severity: 'pass' }, { category: {}, description: [] }] })).toBeNull()
   })
 })
 

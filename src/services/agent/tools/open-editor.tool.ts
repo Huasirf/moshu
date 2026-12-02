@@ -32,7 +32,7 @@ export const openEditorTool = buildAgentTool({
   },
   requiresConfirmation: true,
   isReadOnly: false,
-  execute: async (args) => {
+  execute: async (args, context) => {
     const filePath = args.file_path as string
     const tabType = (args.tab_type as string) ?? 'chapter'
 
@@ -53,6 +53,9 @@ export const openEditorTool = buildAgentTool({
 
     // 读取文件内容
     const result = await ipc.invoke('fs:read-file', fullPath)
+    if (context?.signal?.aborted || useProjectStore.getState().loading || useProjectStore.getState().currentProject?.path !== project.path) {
+      return { success: false, content: '', error: t('agentThread.projectSwitch') }
+    }
     if (!result.success) {
       return { success: false, content: '', error: t('agent.tools.openEditor.readFailed', { error: result.error }) }
     }

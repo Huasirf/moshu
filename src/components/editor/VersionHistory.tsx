@@ -1,248 +1,322 @@
-﻿import { useState, useEffect, useCallback } from 'react'
-import { History, RotateCcw, ArrowLeftRight, RefreshCw } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeftRight, FileText, History, LoaderCircle, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useEditorStore } from '../../stores/editor-store'
 import { useProjectStore } from '../../stores/project-store'
+import { globalEventBus } from '../../shared/event-bus'
+import type { ExperienceReceipt, ExperienceVersion } from '../../shared/author-experience'
+import {
+  createVersionFromContent, getChapterVersions, getCurrentVersion, getVersionChapterPreview,
+  getVersionContent, noChapterContentMessage, type VersionRecord,
+} from '../../services/version-service'
+import { resolveDraftTab } from '../panels/sidebar/SidebarShared'
 import { Button } from '../ui/Button'
 import { toast } from '../ui/Toast'
-import { cn } from '../../lib/utils'
-import {
-  getChapters, getChapterVersions, getVersionContent, getChapterLatestContent, revertToVersion,
-  noChapterContentMessage,
-  type VersionRecord,
-} from '../../services/version-service'
+import './version-history.css'
 
-/** 章节元数据 */
-interface ChapterMeta {
-  id: string
-  chapter_number: number
-  title: string
-  status: string
+type ChapterPreview = Awaited<ReturnType<typeof getVersionChapterPreview>>
+
+function isOpenBook(path: string) {
+  const { currentProject, loading } = useProjectStore.getState()
+  return !loading && currentProject?.path === path
 }
 
-interface VersionHistoryProps {
-  /** 从草稿编辑器进入时定位到当前章，省去在左侧列表里翻找 */
-  initialChapterNumber?: number
+function versionTime(createdAt: string) {
+  const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(createdAt)
+    ? createdAt.replace(' ', 'T') + 'Z'
+    : createdAt
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? null : date
 }
 
-/** 版本历史面板 — 查看章节版本并与当前内容对比 */
-export default function VersionHistory({ initialChapterNumber }: VersionHistoryProps = {}) {
-  const { t } = useTranslation('editors')
-  const currentProject = useProjectStore(s => s.currentProject)
-  const [chapters, setChapters] = useState<ChapterMeta[]>([])
-  const [selectedChapter, setSelectedChapter] = useState<string | null>(null)
-  const [versions, setVersions] = useState<VersionRecord[]>([])
-  const [loading, setLoading] = useState(true)
+type Action = 'open' | 'compare' | 'create'
 
-  const loadChapters = useCallback(async () => {
-    if (!currentProject) return
-    setLoading(true)
-    try {
-      const dbChapters = await getChapters()
-      setChapters(dbChapters.map(c => ({
-        id: c.chapter_id,
-        chapter_number: c.chapter_number,
-        title: c.file_name,
-        status: c.status || 'draft',
-      })))
-    } catch { setChapters([]) }
-    setLoading(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentProject?.id])
+const experienceLabels = {
+  summary: ['写作资料取用记录', 'Writing source receipt', 'Запись об источниках для текста'],
+  missing: ['此版本未记录分次写作请求。', 'This version has no per-request writing receipt.', 'Для этой версии нет записи по отдельным запросам.'],
+  ready: ['构思已生成', 'Plan prepared', 'План подготовлен'],
+  empty: ['没有匹配的阅历', 'No matching experiences', 'Подходящий опыт не найден'],
+  disabled: ['本次关闭阅历', 'Recall disabled for this run', 'Поиск по опыту отключён'],
+  shown: ['构思时收到', 'Sent to planner', 'Передано для планирования'],
+  adopted: ['构思中采用', 'Adopted in plan', 'Включено в план'],
+  delivered: ['随构思送入的阅历', 'Experiences sent through the plan', 'Опыт, переданный через план'],
+  calls: ['正文调用记录', 'Prose calls', 'Запросы на написание'],
+  prose: ['正文生成', 'Drafting', 'Написание черновика'],
+  continuation: ['续写', 'Continuation', 'Продолжение'],
+  compression: ['压缩', 'Condensing', 'Сокращение'],
+  scenes: ['场景', 'Scenes', 'Сцены'],
+  materials: ['送入的本书素材', 'Book materials sent', 'Переданные материалы книги'],
+  references: ['送入的外部参考', 'External references sent', 'Переданные внешние источники'],
+  plannerGuidance: ['构思时收到的用户教导', 'User guidance sent to planner', 'Указания пользователя для планирования'],
+  proseGuidance: ['正文请求收到的用户教导', 'User guidance sent to prose call', 'Указания пользователя для написания'],
+  unrecorded: ['此请求未记录', 'Unrecorded for this request', 'Для этого запроса не записано'],
+  checkDraft: ['可对照正文核对实际采用的动作和细节。', 'Open the draft to verify which actions and details appear in the text.', 'Откройте черновик, чтобы проверить, какие действия и детали вошли в текст.'],
+  run: ['任务 ID', 'Run ID', 'ID задачи'],
+  outline: ['章纲摘要指纹', 'Outline fingerprint', 'Хеш плана главы'],
+} as const
 
-  // 加载章节列表
-  useEffect(() => {
-    let mounted = true
-    Promise.resolve().then(() => { if (mounted) loadChapters() })
-    return () => { mounted = false }
-  }, [currentProject?.id, loadChapters])
+function ExperienceReceiptDetails({ receipt }: { receipt?: ExperienceReceipt }) {
+  const { t, i18n } = useTranslation('editors')
+  const locale = i18n.resolvedLanguage || i18n.language || 'zh-CN'
+  const language = locale.startsWith('zh') ? 0 : locale.startsWith('ru') ? 2 : 1
+  const label = (key: keyof typeof experienceLabels) => t(`versionHistory.experience.${key}`, { defaultValue: experienceLabels[key][language] })
+  if (!receipt) return <p>{label('missing')}</p>
 
-  // 加载版本列表
-  const loadVersions = async (chapterId: string) => {
-    try {
-      const vers = await getChapterVersions(chapterId)
-      setVersions(vers)
-    } catch { setVersions([]) }
-  }
-
-  useEffect(() => {
-    if (!selectedChapter) return
-    let mounted = true
-    Promise.resolve().then(() => { if (mounted) loadVersions(selectedChapter) })
-    return () => { mounted = false }
-  }, [selectedChapter])
-
-  // 从草稿编辑器进入时自动定位到当前章（仅首次，不覆盖用户手动选择）
-  useEffect(() => {
-    if (!initialChapterNumber || selectedChapter) return
-    const match = chapters.find((c) => c.chapter_number === initialChapterNumber)
-    if (match) setSelectedChapter(match.id)
-  }, [chapters, initialChapterNumber, selectedChapter])
-
-  /** 查看版本内容（Diff 对比） */
-  const handleDiff = async (versionId: number, versionLabel: string) => {
-    if (!currentProject || !selectedChapter) return
-
-    const oldContent = await getVersionContent(versionId)
-    if (!oldContent) return
-
-    const chapter = chapters.find((c) => c.id === selectedChapter)
-    if (!chapter) return
-
-    // 获取最新草稿内容进行比对
-    const currentContent = await getChapterLatestContent(chapter.chapter_number)
-    if (!currentContent) {
-      toast.info(noChapterContentMessage())
-      return
-    }
-
-    useEditorStore.getState().openFile({
-      id: `diff-version-${versionId}`,
-      name: `${versionLabel} ${t('versionHistory.vsCurrent')}`,
-      type: 'diff',
-      originalContent: oldContent,
-      content: currentContent,
-      filePath: `moshu://draft/ch${chapter.chapter_number}`, // 不再指向实体文件
-      // 没有关联修稿：合并结果会另存为该章的新草稿版本（见 EditorArea 合并回调）
-      chapterNumber: chapter.chapter_number,
-    })
-  }
-
-  /** 回退到历史版本 */
-  const handleRevert = async (versionId: number) => {
-    if (!currentProject || !selectedChapter) return
-
-    const content = await getVersionContent(versionId)
-    if (!content) return
-
-    const chapter = chapters.find((c) => c.id === selectedChapter)
-    if (!chapter) return
-
-    await revertToVersion(chapter.chapter_number, content)
-
-    // 重新加载版本列表以显示新生成的回滚草稿
-    await loadVersions(selectedChapter)
-  }
-
-  const TYPE_LABELS: Record<string, string> = {
-    draft: t('versionHistory.draft'), refined: t('versionHistory.refined'), reviewed: t('versionHistory.reviewed'), final: t('versionHistory.final'),
-  }
-
-  const TYPE_COLORS: Record<string, string> = {
-    draft: 'bg-blue-500/20 text-blue-400',
-    refined: 'bg-yellow-500/20 text-yellow-400',
-    reviewed: 'bg-purple-500/20 text-purple-400',
-    final: 'bg-green-500/20 text-green-400',
-  }
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full gap-2 text-[var(--color-text-muted)]">
-        <RefreshCw size={16} className="animate-spin" /> {t('versionHistory.loading')}
-      </div>
-    )
-  }
-
-  return (
-    <div className="h-full flex overflow-hidden">
-      {/* 左侧章节列表 */}
-      <div className="flex flex-col flex-shrink-0 w-[240px] border-r border-[var(--color-border)] bg-[var(--color-sidebar)]">
-        <div className="flex items-center px-3 h-9 flex-shrink-0 border-b border-[var(--color-border)]">
-          <span className="text-xs font-medium text-[var(--color-text)]">
-            <History size={13} className="inline mr-1" />
-            {t('versionHistory.chapterList')}
-          </span>
-        </div>
-        <div className="flex-1 overflow-y-auto p-1">
-          {chapters.length === 0 ? (
-            <div className="text-center text-xs text-[var(--color-text-muted)] py-4">
-              {t('versionHistory.noChapterData')}
+  const delivered = new Set(receipt.prose.flatMap(call => call.viaChoice))
+  const versionList = (entries: ExperienceVersion[]) => entries.map(item => `${item.id} v${item.revision}`).join(' · ')
+  return <details className="version-history-writer">
+    <summary>{label('summary')} · {label(receipt.status)}</summary>
+    <dl className="grid gap-1">
+      <div><dt>{label('shown')}</dt><dd>{receipt.presented.length}
+        {receipt.presented.length > 0 && <> · <code>{versionList(receipt.presented)}</code></>}</dd></div>
+      <div><dt>{label('adopted')}</dt><dd>{receipt.adopted.length}
+        {receipt.adopted.length > 0 && <> · <code>{versionList(receipt.adopted)}</code></>}</dd></div>
+      <div><dt>{label('delivered')}</dt><dd>{delivered.size}</dd></div>
+      <div><dt>{label('plannerGuidance')}</dt><dd>{receipt.guidance?.length ?? label('unrecorded')}
+        {!!receipt.guidance?.length && <> · <code>{versionList(receipt.guidance)}</code></>}</dd></div>
+    </dl>
+    {receipt.prose.length > 0 && <details className="version-history-writer">
+      <summary>{label('calls')} · {receipt.prose.length}</summary>
+      <ol className="version-history-writer-calls">
+        {receipt.prose.map((call, index) => <li key={`${receipt.runId}:${call.stage}:${index}`}>
+          <p className="version-history-call-heading">{label(call.stage)}</p>
+          <dl className="version-history-call-evidence">
+            {call.sceneIds.length > 0 && <div>
+              <dt>{label('scenes')}</dt>
+              <dd><code>{call.sceneIds.join(' · ')}</code></dd>
+            </div>}
+            <div>
+              <dt>{label('materials')}</dt>
+              <dd>{call.materials?.length ?? label('unrecorded')}</dd>
+              {!!call.materials?.length && <dd><ul className="version-history-evidence-list">
+                {call.materials.map(material => <li key={`${material.type}:${material.id}`}>
+                  <span>{material.label}</span>
+                  <small>{t(`assets.types.${material.type}`, { ns: 'panels', defaultValue: material.type })}</small>
+                  <code>{material.id}</code>
+                </li>)}
+              </ul></dd>}
             </div>
-          ) : (
-            chapters.map((ch) => (
-              <div
-                key={ch.id}
-                className={cn(
-                  'px-2.5 py-1.5 rounded-md text-xs cursor-pointer mb-0.5 transition-colors',
-                  selectedChapter === ch.id
-                    ? 'bg-[var(--color-active)] text-[var(--color-text)]'
-                    : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-hover)]'
-                )}
-                onClick={() => setSelectedChapter(ch.id)}
-              >
-                <span className="font-mono text-[0.7rem] opacity-50 mr-1">
-                  {ch.chapter_number}
-                </span>
-                {ch.title || t('versionHistory.unnamed')}
-              </div>
-            ))
-          )}
-        </div>
-      </div>
+            <div>
+              <dt>{label('references')}</dt>
+              <dd>{call.referenceIds?.length ?? label('unrecorded')}</dd>
+              {!!call.referenceIds?.length && <dd><code>{call.referenceIds.join(' · ')}</code></dd>}
+            </div>
+            <div>
+              <dt>{label('proseGuidance')}</dt>
+              <dd>{call.guidance?.length ?? label('unrecorded')}</dd>
+              {!!call.guidance?.length && <dd><code>{versionList(call.guidance)}</code></dd>}
+            </div>
+            <div>
+              <dt>{label('delivered')}</dt>
+              <dd>{call.viaChoice.length}</dd>
+              {call.viaChoice.length > 0 && <dd><code>{call.viaChoice.join(' · ')}</code></dd>}
+            </div>
+          </dl>
+        </li>)}
+      </ol>
+      <p>{label('checkDraft')}</p>
+    </details>}
+    <p>{label('run')} <code>{receipt.runId}</code></p>
+    <p>{label('outline')} <code>{receipt.outlineDigest}</code></p>
+  </details>
+}
 
-      {/* 右侧版本列表 */}
-      <div className="flex-1 overflow-y-auto">
-        {selectedChapter ? (
-          <div className="max-w-xl mx-auto px-6 py-4">
-            <h3 className="text-sm font-bold text-[var(--color-text)] mb-3">
-              {t('versionHistory.title')}
-            </h3>
-            {versions.length === 0 ? (
-              <div className="text-center text-xs text-[var(--color-text-muted)] py-8">
-                {t('versionHistory.noVersions')}
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {versions.map((ver) => (
-                  <div
-                    key={ver.id}
-                    className="flex items-center justify-between px-3 py-2.5 rounded-md border border-[var(--color-border)] hover:bg-[var(--color-hover)] transition-colors"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className={cn(
-                        'text-[0.7rem] px-1.5 py-0.5 rounded font-medium',
-                        TYPE_COLORS[ver.type] || 'bg-[var(--color-hover)]'
-                      )}>
-                        {TYPE_LABELS[ver.type] || ver.type}
-                      </span>
-                      <span className="text-xs text-[var(--color-text)]">
-                        v{ver.version}
-                      </span>
-                      <span className="text-[0.7rem] text-[var(--color-text-muted)]">
-                        {ver.word_count} {t('versionHistory.chars')}
-                      </span>
-                      <span className="text-[0.7rem] text-[var(--color-text-muted)]">
-                        {new Date(ver.created_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="outline" size="sm"
-                        onClick={() => handleDiff(ver.id, `v${ver.version} ${TYPE_LABELS[ver.type] || ''}`)}
-                        title={t('versionHistory.compareTooltip')}
-                      >
-                        <ArrowLeftRight size={12} /> {t('versionHistory.compare')}
-                      </Button>
-                      <Button
-                        variant="outline" size="sm"
-                        onClick={() => handleRevert(ver.id)}
-                        title={t('versionHistory.revertTooltip')}
-                      >
-                        <RotateCcw size={12} /> {t('versionHistory.revert')}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+function ChapterVersions({ path, chapter, label, refresh }: { path: string; chapter: number; label: string; refresh: number }) {
+  const { t, i18n } = useTranslation('editors')
+  const [versions, setVersions] = useState<VersionRecord[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const visibleList = useRef<HTMLUListElement>(null)
+  const current = versions ? getCurrentVersion(versions) : undefined
+
+  useEffect(() => {
+    let active = true
+    void getChapterVersions(chapter).then(rows => {
+      if (!active || !isOpenBook(path)) return
+      setVersions(rows)
+      setLoadFailed(false)
+    }).catch(() => {
+      if (active && isOpenBook(path)) setLoadFailed(true)
+    })
+    return () => { active = false }
+  }, [path, chapter, refresh, retry])
+
+  async function run(action: Action, row: VersionRecord) {
+    if (!isOpenBook(path) || busy) return
+    const tab = useEditorStore.getState().activeTabId
+    const canShowResult = () => !!visibleList.current && isOpenBook(path) && useEditorStore.getState().activeTabId === tab
+    setBusy(true)
+    try {
+      const content = await getVersionContent(row.id, path, chapter)
+      if (!canShowResult()) return
+      if (content === null) throw new Error('VERSION_NOT_FOUND')
+      const versionLabel = 'v' + row.version
+      if (action === 'open') {
+        const editor = useEditorStore.getState()
+        const target = resolveDraftTab(row.id, row.status === 'finalized')
+        if (target.existingTabId) editor.setActiveTab(target.existingTabId)
+        else editor.openFile({
+          id: target.filePath, filePath: target.filePath, type: 'chapter', chapterNumber: chapter,
+          name: label + ' · ' + versionLabel, content,
+        })
+      } else if (action === 'compare') {
+        const base = getCurrentVersion(await getChapterVersions(chapter))
+        if (!canShowResult()) return
+        const currentContent = base ? await getVersionContent(base.id, path, chapter) : null
+        if (!canShowResult()) return
+        if (!content || !currentContent) {
+          toast.info(noChapterContentMessage())
+          return
+        }
+        if (base?.id === row.id) return
+        useEditorStore.getState().openFile({
+          id: 'diff-version-' + row.id,
+          name: versionLabel + ' ' + t('versionHistory.vsCurrent'),
+          type: 'diff',
+          originalContent: content,
+          content: currentContent,
+          filePath: 'moshu://draft/ch' + chapter,
+          chapterNumber: chapter,
+        })
+      } else {
+        const result = await createVersionFromContent(chapter, content, path)
+        if (!isOpenBook(path)) return
+        if (!result.success) throw new Error(result.error)
+        globalEventBus.emit('REFRESH_RESOURCE', { resources: ['drafts'] })
+        if (canShowResult()) toast.success(t('versionHistory.draftCreated', { version: result.version }))
+      }
+    } catch {
+      if (canShowResult()) toast.error(t('versionHistory.actionFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (loadFailed) return <div className="version-history-notice" role="alert">
+    <span>{t('versionHistory.loadFailed')}</span>
+    <Button variant="outline" size="sm" onClick={() => { setLoadFailed(false); setRetry(n => n + 1) }}>
+      {t('retry', { ns: 'common' })}
+    </Button>
+  </div>
+  if (!versions) return <p className="version-history-notice" role="status">
+    <LoaderCircle className="animate-spin" size={15} aria-hidden="true" />{t('versionHistory.loading')}
+  </p>
+  if (versions.length === 0) return <p className="version-history-notice">{t('versionHistory.noVersions')}</p>
+
+  const formatter = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
+  return <ul ref={visibleList} className="version-history-list" aria-label={label} aria-busy={busy}>
+    {versions.map(row => {
+      const date = versionTime(row.created_at)
+      const isCurrent = current?.id === row.id
+      return <li className="version-history-row" key={row.id}>
+        <div className="version-history-row-main">
+          <strong>v{row.version}</strong>
+          <span className="version-history-status" data-status={row.status}>
+            {t('draftStatus.' + row.status, { ns: 'panels', defaultValue: t('versionHistory.draft') })}
+          </span>
+          {isCurrent && <span className="version-history-current">{t('versionHistory.current')}</span>}
+          <div className="version-history-meta">
+            <span>{row.word_count} {t('versionHistory.chars')}</span>
+            {row.source === 'write' && <span>{t('versionHistory.writeSource')}</span>}
+            {row.source === 'rewrite' && <span>{t('versionHistory.rewriteSource')}</span>}
+            {date && <time dateTime={date.toISOString()}>{formatter.format(date)}</time>}
           </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center h-full gap-3 opacity-30">
-            <History size={36} />
-            <span className="text-sm">{t('versionHistory.selectChapter')}</span>
-          </div>
-        )}
-      </div>
+          {row.writer && <details className="version-history-writer">
+            <summary>{t('versionHistory.writerReceipt')}</summary>
+            <p>{row.writer.mode === 'persona' ? row.writer.authorName || t('authorCore.modePersona') : t('authorCore.modeStandard')}
+              {row.writer.model && ` · ${row.writer.model}`}</p>
+            {row.writer.snapshotId && <p>{t('versionHistory.writerSnapshot')} <code>{row.writer.snapshotId}</code></p>}
+            {row.writer.executionId && <p>{t('versionHistory.writerTask', { defaultValue: '写作任务' })} <code>{row.writer.executionId.slice(0, 8)}</code></p>}
+            {!!row.writer.referenceIds?.length && <p>{t('versionHistory.writerReferences')} <code>{row.writer.referenceIds.join(' · ')}</code></p>}
+            {!!row.writer.bookMemoryVersions?.length && <p>{t('versionHistory.writerMemories')} <code>
+              {row.writer.bookMemoryVersions.map(item => `${item.id} v${item.revision}`).join(' · ')}
+            </code></p>}
+            {row.writer.mode === 'persona' && <ExperienceReceiptDetails receipt={row.writer.experienceRun} />}
+          </details>}
+        </div>
+        <div className="version-history-actions">
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run('open', row)}>
+            <FileText size={14} aria-hidden="true" />{t('versionHistory.open')}
+          </Button>
+          <Button variant="ghost" size="sm" disabled={busy || !current || isCurrent} onClick={() => void run('compare', row)}
+            title={t('versionHistory.compareTooltip')}>
+            <ArrowLeftRight size={14} aria-hidden="true" />{t('versionHistory.compare')}
+          </Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void run('create', row)} title={t('versionHistory.revertTooltip')}>
+            <Plus size={14} aria-hidden="true" />{t('versionHistory.revert')}
+          </Button>
+        </div>
+      </li>
+    })}
+  </ul>
+}
+
+function VersionHistorySession({ path, initialChapterNumber }: { path: string; initialChapterNumber?: number }) {
+  const { t } = useTranslation('editors')
+  const [preview, setPreview] = useState<ChapterPreview | null>(null)
+  const [chosen, setChosen] = useState<number>()
+  const [error, setError] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const chapter = chosen ?? initialChapterNumber ?? preview?.recent[0]?.number
+  const info = preview?.recent.find(row => row.number === chapter)
+    ?? (preview?.selected?.number === chapter ? preview?.selected : undefined)
+
+  useEffect(() => globalEventBus.on('REFRESH_RESOURCE', ({ resources }) => {
+    if (resources.some(resource => resource === 'drafts' || resource === 'all' || resource === 'blueprints')) setRefresh(n => n + 1)
+  }), [])
+  useEffect(() => {
+    let active = true
+    void getVersionChapterPreview(path, initialChapterNumber).then(result => {
+      if (!active || !isOpenBook(path)) return
+      setPreview(result)
+      setError(false)
+    }).catch(() => {
+      if (active && isOpenBook(path)) setError(true)
+    })
+    return () => { active = false }
+  }, [path, initialChapterNumber, refresh])
+
+  function chapterLabel(number: number, title?: string) {
+    const chapter = t('manuscript.chapterFormat', { ns: 'panels', number })
+    return title && !title.startsWith(chapter) ? chapter + ' · ' + title : title || chapter
+  }
+
+  return <div className="version-history">
+    <header className="version-history-header">
+      <History size={16} aria-hidden="true" /><h1>{t('versionHistory.title')}</h1>
+    </header>
+    <div className="version-history-main">
+      {error && <div className="version-history-notice" role="alert">
+        <span>{t('versionHistory.loadFailed')}</span>
+        <Button variant="outline" size="sm" onClick={() => { setError(false); setRefresh(n => n + 1) }}>
+          {t('retry', { ns: 'common' })}
+        </Button>
+      </div>}
+      {preview && preview.recent.length > 0 && <section className="version-history-recent" aria-label={t('versionHistory.chapterList')}>
+        <h2>{t('versionHistory.chapterList')}</h2>
+        <div className="version-history-chapter-buttons">
+          {preview.recent.map(row => <button type="button" key={row.number} data-chapter={row.number} aria-pressed={chapter === row.number}
+            onClick={() => setChosen(row.number)} title={chapterLabel(row.number, row.title)}>
+            <span>{chapterLabel(row.number, row.title)}</span>
+          </button>)}
+        </div>
+      </section>}
+      {chapter === undefined && !error && <p className="version-history-notice" role="status">
+        {t(preview ? 'versionHistory.noChapterData' : 'versionHistory.loading')}
+      </p>}
+      {chapter !== undefined && <section className="version-history-detail">
+        <h2>{chapterLabel(chapter, info?.title)}</h2>
+        <ChapterVersions key={chapter} path={path} chapter={chapter} label={chapterLabel(chapter, info?.title)} refresh={refresh} />
+      </section>}
     </div>
-  )
+  </div>
+}
+
+/** 章节详情显示实际写过的最近三章，也可从较早章节的正文打开其版本。 */
+export default function VersionHistory({ initialChapterNumber }: { initialChapterNumber?: number } = {}) {
+  const path = useProjectStore(s => s.currentProject?.path)
+  const loading = useProjectStore(s => s.loading)
+  if (!path || loading) return null
+  return <VersionHistorySession key={JSON.stringify([path, initialChapterNumber])} path={path} initialChapterNumber={initialChapterNumber} />
 }

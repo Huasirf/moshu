@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Layers, Play, AlertCircle } from 'lucide-react'
 import { useProjectStore } from '../../stores/project-store'
 import { useLLMStore } from '../../stores/llm-store'
@@ -15,6 +16,8 @@ import { Input } from '../ui/Input'
 import { Label } from '../ui/Label'
 import { NativeSelect } from '../ui/NativeSelect'
 import type { ModelProfile } from '../../shared/ipc-channels'
+import ChapterWriterPicker from './ChapterWriterPicker'
+import { openBookAuthor } from '../../services/author-core-client'
 
 interface Props {
   isOpen: boolean
@@ -60,7 +63,12 @@ function ModelRow({ label, value, onChange, models }: {
  * 配置章节范围与各环节开关，启动 batch_generate 工作流。
  */
 export default function BatchGenerateDialog({ isOpen, onClose }: Props) {
+  const { t } = useTranslation('dialogs')
   const currentProject = useProjectStore(s => s.currentProject)
+  const bookAuthor = currentProject?.novelConfig.authorCore
+  const defaultWriter = bookAuthor?.mode === 'persona' && bookAuthor.snapshot ? 'persona' : 'standard'
+  const [writer, setWriter] = useState<'standard' | 'persona'>('standard')
+  const [useExperience, setUseExperience] = useState(true)
   const defaultModelId = useLLMStore(s => s.defaultModelId)
   const models = useLLMStore(s => s.models)
   const startWorkflow = useWorkflowStore.getState().startWorkflow
@@ -102,6 +110,9 @@ export default function BatchGenerateDialog({ isOpen, onClose }: Props) {
   useEffect(() => {
     if (isOpen) initDefaults()
   }, [isOpen, initDefaults])
+  useEffect(() => {
+    if (isOpen) { setWriter(defaultWriter); setUseExperience(true) }
+  }, [isOpen, currentProject?.path, defaultWriter])
 
   if (!currentProject) return null
 
@@ -127,9 +138,28 @@ export default function BatchGenerateDialog({ isOpen, onClose }: Props) {
       setGuardError(guard.message || '前置条件未满足')
       return
     }
+    const authorOverride = writer === 'persona' ? bookAuthor : null
+    let author: Awaited<ReturnType<typeof openBookAuthor>> = null
+    if (writer === 'persona') {
+      if (!authorOverride?.snapshot) {
+        setGuardError(t('chapterCreation.bindWriter'))
+        return
+      }
+      try { author = await openBookAuthor(authorOverride, currentProject.path) }
+      catch (error) {
+        setGuardError(error instanceof Error ? error.message : String(error))
+        return
+      }
+    }
+    const project = useProjectStore.getState()
+    if (project.loading || project.currentProject?.path !== currentProject.path ||
+      useWorkflowStore.getState().isTypeRunning('batch_generate')) return
     setGuardError(null)
 
     startWorkflow(createBatchGenerateWorkflow({
+      authorOverride,
+      author,
+      authorUseExperience: useExperience,
       startChapter: s,
       endChapter: e,
       autoReview,
@@ -165,6 +195,10 @@ export default function BatchGenerateDialog({ isOpen, onClose }: Props) {
         </DialogHeader>
 
         <div className="px-5 py-4 space-y-4">
+          <ChapterWriterPicker bookAuthor={bookAuthor} mode={writer} useExperience={useExperience} onExperienceChange={setUseExperience} onChange={value => {
+            setWriter(value)
+            setGuardError(null)
+          }} />
           {/* 范围 */}
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -244,7 +278,7 @@ export default function BatchGenerateDialog({ isOpen, onClose }: Props) {
                 按任务派模型 <span className="font-normal" style={{ color: 'var(--color-text-muted)' }}>（可选，默认都用默认模型）</span>
               </div>
               {rollingBlueprint && <ModelRow label="蓝图" value={blueprintModel} onChange={setBlueprintModel} models={models} />}
-              <ModelRow label="写稿" value={writeModel} onChange={setWriteModel} models={models} />
+              {writer === 'standard' && <ModelRow label="写稿" value={writeModel} onChange={setWriteModel} models={models} />}
               {autoReview && <ModelRow label="审校" value={reviewModel} onChange={setReviewModel} models={models} />}
               {deaify && <ModelRow label="去AI味" value={deaifyModel} onChange={setDeaifyModel} models={models} />}
             </div>

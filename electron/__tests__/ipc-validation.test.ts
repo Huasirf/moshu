@@ -16,6 +16,7 @@ import {
   validateCanonCharacterStateSnapshot,
   validateCanonChapterSummary,
   validateCanonWritebackPayload,
+  validateAssetInput,
   VALID_PLOT_STATUS,
 } from '../ipc-validation'
 
@@ -175,5 +176,33 @@ describe('safeValidate 包装：实际 IPC 场景', () => {
       category: '<script>alert(1)</script>', statement: 'X', introducedAt: 1, characters: [],
     })
     expect(result.ok).toBe(false)
+  })
+})
+
+describe('asset event schema at the IPC boundary', () => {
+  it('accepts empty and filled event dossiers', () => {
+    const input = validateAssetInput({
+      entityType: 'event',
+      name: '夜半换票',
+      typeData: {
+        motivation: '',
+        process: '调换票根',
+        consequences: '',
+        presentAndInformed: '墨砚',
+        visibleClues: '盐渍',
+      },
+    })
+    expect(input.entityType).toBe('event')
+    expect(input.typeData).toMatchObject({ process: '调换票根', visibleClues: '盐渍' })
+  })
+
+  it('rejects non-text event fields and still rejects unknown asset types', () => {
+    expect(() => validateAssetInput({
+      entityType: 'event',
+      name: '坏事件',
+      typeData: { motivation: ['避开名单'] },
+    })).toThrow(/expected string/)
+    expect(() => validateAssetInput({ entityType: 'spaceship', name: 'x' }))
+      .toThrow(/expected one of/)
   })
 })

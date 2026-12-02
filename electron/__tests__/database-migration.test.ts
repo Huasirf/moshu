@@ -5,6 +5,9 @@ import path from 'node:path'
 import { initProjectDatabase, closeProjectDatabase, getProjectDb, getCurrentProjectPath, SCHEMA_VERSION } from '../database'
 import { getBackupDir, listBackups } from '../db-backup'
 import { backupNow } from '../db-auto-backup'
+import { LEGACY_DEFAULT_STYLE } from '../default-style'
+import { ProjectCoreRepository } from '../repositories/project-core-repository'
+import { StyleRepository } from '../repositories/style-repository'
 
 /**
  * schema 迁移：事务化、失败不升版本、迁移前备份、拒绝打开更新版本的库。
@@ -33,6 +36,37 @@ describe('项目数据库 schema 迁移', () => {
     expect(Number(db.pragma('user_version', { simple: true }))).toBe(SCHEMA_VERSION)
     expect(indexNames()).toEqual(['idx_canon_facts_unique', 'idx_canon_plot_unique', 'idx_canon_timeline_unique'])
     expect(fs.existsSync(getBackupDir(projectDir))).toBe(false)
+  })
+
+  it('旧自动档案停用留存，作者自建档案与本书配置跨重开保存', () => {
+    initProjectDatabase(projectDir)
+    ProjectCoreRepository.init('渡口')
+    expect(StyleRepository.list()).toHaveLength(0)
+    const seed = StyleRepository.create({ ...LEGACY_DEFAULT_STYLE, isActive: true })
+    const own = StyleRepository.create({ name: '本书档案', promptHint: '允许直接抒情。' })
+    ProjectCoreRepository.update({
+      reviewGuidance: '仅在离港后核对改签。',
+      bannedTerms: ['读者诸君'],
+      replacements: { '例词': '' },
+    })
+    closeProjectDatabase()
+    initProjectDatabase(projectDir)
+    expect(StyleRepository.getActive()).toBeNull()
+    expect(StyleRepository.getById(seed)).toMatchObject({
+      name: '旧版预设·冷硬求生（待归属）',
+      promptHint: LEGACY_DEFAULT_STYLE.promptHint,
+      rules: LEGACY_DEFAULT_STYLE.rules,
+    })
+    expect(StyleRepository.getById(own)?.promptHint).toBe('允许直接抒情。')
+    StyleRepository.setActive(seed)
+    closeProjectDatabase()
+    initProjectDatabase(projectDir)
+    expect(StyleRepository.getActive()?.id).toBe(seed)
+    expect(ProjectCoreRepository.get()).toMatchObject({
+      reviewGuidance: '仅在离港后核对改签。',
+      bannedTerms: ['读者诸君'],
+      replacements: { '例词': '' },
+    })
   })
 
   it('老库迁移：先备份，再去重并加约束', () => {

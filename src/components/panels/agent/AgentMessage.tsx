@@ -1,100 +1,61 @@
-/**
- * 单条消息渲染组件（升级版）
- *
- * 支持三种渲染模式：
- * - 用户消息：右对齐气泡
- * - 助手消息：左侧 Markdown 风格渲染
- * - Tool 调用：ToolCallBlock / ConfirmCard / ArtifactCard
- */
 import { memo } from 'react'
-import type { AgentMessage as AgentMessageType } from '../../../stores/agent-store'
-import MarkdownContent, { StreamingCursor } from '../../ui/MarkdownContent'
+import { AlertCircle, ClipboardCheck } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import type { AgentEvent } from '../../../stores/agent-store'
+import { useLayoutStore } from '../../../stores/layout-store'
+import MarkdownContent from '../../ui/MarkdownContent'
 import ToolCallBlock from './ToolCallBlock'
 import ConfirmCard from './ConfirmCard'
 import ArtifactCard from './ArtifactCard'
 import '../../../styles/agent-tools.css'
-import { useEffect, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
-interface Props {
-  message: AgentMessageType
-}
-
-function PendingReply({ startedAt }: { startedAt: number }) {
-  const { t } = useTranslation('panels')
-  const [seconds, setSeconds] = useState(() => Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
-  useEffect(() => {
-    const timer = setInterval(() => setSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000))), 1000)
-    return () => clearInterval(timer)
-  }, [startedAt])
-  return <p role="status" className="mt-3 text-xs text-[var(--color-text-muted)]">{t('storyRevision.processing', { seconds })}</p>
-}
-
-/**
- * memo：流式期间 store 每个批次只重建正在生成的那条消息对象，
- * 历史消息引用不变——不 memo 的话整个会话的历史气泡会跟着父组件一起重渲染
- */
-function AgentMessage({ message }: Props) {
-  const { role, content, streaming, toolCalls, artifacts } = message
-
-  if (role === 'user') {
-    return (
-      <div className="flex justify-end mb-2">
-        <div
-          className="max-w-[88%] px-3 py-2 rounded-2xl text-xs leading-relaxed break-words whitespace-pre-wrap"
-          style={{
-            backgroundColor: 'rgba(var(--color-accent-rgb), 0.12)',
-            border: '1px solid rgba(var(--color-accent-rgb), 0.2)',
-            color: 'var(--color-text)',
-          }}
-        >
-          {content}
-        </div>
-      </div>
-    )
+function reviewChapters(result?: string): number[] {
+  if (!result) return []
+  try {
+    const value = JSON.parse(result)
+    if (!Array.isArray(value?.reports)) return []
+    return [...new Set<number>(value.reports.flatMap((report: { chapter?: number }) =>
+      Number.isSafeInteger(report?.chapter) && Number(report.chapter) > 0 ? [Number(report.chapter)] : [],
+    ))]
+  } catch {
+    return []
   }
+}
 
-  // 助手消息
-  return (
-    <div className="flex justify-start mb-2">
-      <div
-        className="max-w-full text-xs leading-relaxed break-words w-full"
-        style={{ color: 'var(--color-text)' }}
-      >
-        {/* 文本内容 */}
-        {content ? (
-          <MarkdownContent content={content} streaming={streaming} />
-        ) : streaming ? (
-          <span className="inline-flex items-center h-4">
-            <StreamingCursor />
-          </span>
-        ) : null}
-
-        {/* Tool 调用区块列表 */}
-        {toolCalls && toolCalls.length > 0 && (
-          <div className="mt-2">
-            {toolCalls.map(tc => (
-              tc.status === 'waiting_confirm' ? (
-                <ConfirmCard key={tc.id} toolCall={tc} />
-              ) : (
-                <ToolCallBlock key={tc.id} toolCall={tc} />
-              )
-            ))}
-          </div>
-        )}
-
-        {/* 产物卡片列表 */}
-        {artifacts && artifacts.length > 0 && (
-          <div className="mt-2">
-            {artifacts.map((a, i) => (
-              <ArtifactCard key={`artifact-${i}`} artifact={a} />
-            ))}
-          </div>
-        )}
-        {streaming && <PendingReply startedAt={message.createdAt} />}
+function AgentMessage({ event, details }: { event: AgentEvent; details: Set<string> }) {
+  const { t } = useTranslation('panels')
+  switch (event.type) {
+    case 'user':
+      return <div className="agent-event agent-event-user">
+        {event.queued && <small>{t('agentThread.queued')}</small>}
+        <p>{event.content}</p>
       </div>
-    </div>
-  )
+    case 'assistant':
+      return <div className="agent-event agent-event-assistant"><MarkdownContent content={event.content} /></div>
+    case 'error':
+      return <div className="agent-event agent-event-error" role="status"><AlertCircle size={15} /><span>{event.content}</span></div>
+    case 'approval':
+      return <div className="agent-event agent-event-approval"><ConfirmCard toolCall={event.toolCall} /></div>
+    case 'artifact':
+      return <div className="agent-event agent-event-artifact"><ArtifactCard artifact={event.artifact} /></div>
+    case 'tool': {
+      const chapters = event.toolCall.toolName === 'review_chapters' ? reviewChapters(event.toolCall.result) : []
+      return <div className="agent-event agent-event-tool">
+        <ToolCallBlock toolCall={event.toolCall} initiallyExpanded={details.has(event.id)} onExpandedChange={open => {
+          if (open) details.add(event.id)
+          else details.delete(event.id)
+        }} />
+        {chapters.length > 0 && <div className="agent-event-review">
+          <ClipboardCheck size={15} />
+          <span>{t('agentThread.reviewReady')}</span>
+          {chapters.map(chapter => <button key={chapter} type="button"
+            onClick={() => useLayoutStore.getState().openReference('review', chapter)}>
+            {t('agentThread.chapter', { chapter })}
+          </button>)}
+        </div>}
+      </div>
+    }
+  }
 }
 
 export default memo(AgentMessage)

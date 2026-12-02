@@ -1,0 +1,36 @@
+.author-media-connector,
+.author-media-form {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.author-media-connector > article {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.author-media-form {
+  margin-block: 0.75rem;
+}
+
+.author-media-form > button {
+  justify-self: start;
+}
+
+.author-media-form textarea {
+  width: 100%;
+  min-height: 4rem;
+  resize: vertical;
+}
+
+.author-media-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.author-media-qr {
+  display: block;
+  width: min(12rem, 100%);
+}

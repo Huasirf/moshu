@@ -1,0 +1,26 @@
+.author-runtime-content-heading { flex: none; padding: 9px 11px; border-block-end: 1px solid var(--color-border); }
+.author-runtime-content-heading h3 { display: inline-flex; align-items: center; gap: 7px; }
+.author-learning-timeline { gap: 12px; }
+.author-learning-policy {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  align-items: center;
+}
+.author-learning-policy > label:not(.author-runtime-field) { display: flex; align-items: center; gap: 7px; }
+.author-learning-policy > label.author-runtime-field:last-of-type { grid-column: 1 / -1; }
+.author-learning-policy textarea { resize: vertical; background: var(--color-panel); color: var(--color-text); border: 1px solid var(--color-border); border-radius: 5px; padding: 6px; }
+.author-learning-columns { display: grid; grid-template-columns: minmax(220px, 0.85fr) minmax(300px, 1.4fr); gap: 12px; min-width: 0; }
+.author-learning-list { align-content: start; }
+.author-learning-entry { display: grid; grid-template-columns: auto minmax(0, 1fr); width: 100%; text-align: start; color: var(--color-text); cursor: pointer; }
+.author-learning-entry[aria-current=true] { border-color: var(--color-accent); }
+.author-learning-entry > span:last-child { display: grid; gap: 4px; min-width: 0; }
+.author-learning-entry small { color: var(--color-text-secondary); }
+.author-learning-entry-icon { color: var(--color-text-secondary); }
+.author-learning-detail { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.author-learning-detail > h4, .author-learning-detail > p { margin: 0; overflow-wrap: anywhere; }
+.author-learning-event { align-items: start; }
+.author-learning-event > time { color: var(--color-text-secondary); }
+.author-learning-event > p { margin: 0; white-space: pre-wrap; }
+.author-learning-event > a { overflow-wrap: anywhere; color: var(--color-text); }
+@media (max-width: 780px) {
+  .author-learning-columns { grid-template-columns: minmax(0, 1fr); }
+}

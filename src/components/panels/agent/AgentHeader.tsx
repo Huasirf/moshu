@@ -1,4 +1,5 @@
 import { Plus, MoreHorizontal, X, Server, Sparkles, ChevronRight, BookOpenCheck } from 'lucide-react'
+import AgentPopover from './AgentPopover'
 import StoryRevisionHistory from './StoryRevisionHistory'
 import { useProjectStore } from '../../../stores/project-store'
 import { useTranslation } from 'react-i18next'
@@ -25,8 +26,8 @@ export default function AgentHeader() {
   const toggleHistory = useAgentStore(s => s.toggleHistory)
   const showHistory = useAgentStore(s => s.showHistory)
   const isCurrentEmpty = useAgentStore(s => {
-    const conv = s.conversations.find(c => c.id === s.activeConversationId)
-    return !conv || conv.messages.filter(m => m.role !== 'system').length === 0
+    const conv = s.getActiveConversation()
+    return !conv || conv.events.length === 0
   })
   const toggleAIPanel = useLayoutStore(s => s.toggleAIPanel)
   const [showMore, setShowMore] = useState(false)
@@ -67,7 +68,7 @@ export default function AgentHeader() {
         className="flex min-w-0 items-center overflow-hidden text-ellipsis whitespace-nowrap gap-1"
         style={{ color: 'var(--color-text-secondary)', fontSize: '0.75rem', fontWeight: 500 }}
       >
-        AGENT
+        {t('workbench.chat', { ns: 'layout' })}
       </div>
 
       {/* 右侧工具按钮组 */}
@@ -121,7 +122,7 @@ export default function AgentHeader() {
           </IconBtn>
 
           {/* 更多菜单下拉 */}
-          {showMore && (
+          {showMore && <AgentPopover anchor={moreRef} onClose={() => { setShowMore(false); setSubView('main') }}>
             <div
               className="absolute right-0 top-full mt-1 z-50 py-1 rounded-lg shadow-lg"
               style={{
@@ -181,7 +182,7 @@ export default function AgentHeader() {
                 />
               )}
             </div>
-          )}
+          </AgentPopover>}
         </div>
 
         {/* 关闭面板按钮 */}

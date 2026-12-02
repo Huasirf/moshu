@@ -34,7 +34,15 @@ export interface StyleScanOptions {
   replacements?: Record<string, string>
   /** 每 500 字允许的新增专名数，默认 2 */
   termDensityPer500?: number
+  /** The author explicitly activated the archived legacy profile for this book. */
+  legacyProfile?: boolean
 }
+
+const STOCK_PHRASES: Array<{ label: string; pattern: RegExp }> = [
+  { label: '反复使用抽象对照句式', pattern: /不是[^。！？\n]{1,16}(?:，|、)?而是[^。！？\n]{1,24}/g },
+  { label: '反复使用空泛的收束语', pattern: /真正的考验才?(?:刚刚|刚)?开始(?:了)?|一切才刚刚开始/g },
+  { label: '反复用感官堆叠交代环境', pattern: /空气中弥漫着[^。！？\n]{1,30}(?:混杂|交织|夹杂)[^。！？\n]{1,30}/g },
+]
 
 /** 冗余修饰语：道具前可删的形容词 */
 const DECORATIONS = ['干枯的', '破旧的', '冰冷的', '陈旧的', '斑驳的', '枯黄的', '灰白的', '幽深的', '森然的']
@@ -612,6 +620,16 @@ export function scanStyle(text: string, options: StyleScanOptions = {}): StyleSc
   for (const term of banned) {
     const count = countOccurrences(content, term)
     if (count > 0) hits.push({ kind: 'banned', term, count, suggestion: options.replacements?.[term] })
+  }
+
+  if (!options.legacyProfile) {
+    for (const { label, pattern } of STOCK_PHRASES) {
+      const count = (content.match(pattern) ?? []).length
+      if (count >= 2) {
+        hits.push({ kind: 'cliche', term: label, count, suggestion: '结合原文语境核对重复目的，可保留有意的反复。' })
+      }
+    }
+    return { wordCount, hits, totalHits: hits.reduce((sum, hit) => sum + hit.count, 0) }
   }
 
   // 2) 冗余修饰语

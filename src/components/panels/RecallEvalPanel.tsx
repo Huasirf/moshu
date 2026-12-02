@@ -25,6 +25,7 @@ import {
 export default function RecallEvalPanel() {
   const { t } = useTranslation('pages', { keyPrefix: 'recallEval' })
   const currentProject = useProjectStore((s) => s.currentProject)
+  const currentProjectPath = currentProject?.path
 
   const [cases, setCases] = useState<RecallEvalCase[]>([])
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
@@ -36,13 +37,13 @@ export default function RecallEvalPanel() {
   // 切换项目时加载该项目的既有评估结果
   useEffect(() => {
     let mounted = true
-    if (!currentProject) {
+    if (!currentProjectPath) {
       setCases([])
       setUpdatedAt(null)
       return
     }
     setLoading(true)
-    loadRecallEval(currentProject.path)
+    loadRecallEval(currentProjectPath)
       .then((store) => {
         if (!mounted) return
         setCases(store?.cases ?? [])
@@ -50,12 +51,12 @@ export default function RecallEvalPanel() {
       })
       .finally(() => { if (mounted) setLoading(false) })
     return () => { mounted = false }
-  }, [currentProject?.path])
+  }, [currentProjectPath])
 
   const metrics = useMemo(() => computeRecallMetrics(cases), [cases])
 
   const persist = useCallback(async (nextCases: RecallEvalCase[]) => {
-    if (!currentProject) return
+    if (!currentProjectPath) return
     const store: RecallEvalStore = {
       version: 1,
       updatedAt: new Date().toISOString(),
@@ -63,12 +64,12 @@ export default function RecallEvalPanel() {
       cases: nextCases,
     }
     try {
-      await saveRecallEval(currentProject.path, store)
+      await saveRecallEval(currentProjectPath, store)
       setUpdatedAt(store.updatedAt)
     } catch (e) {
       setError(`${t('saveFailed')}: ${String(e)}`)
     }
-  }, [currentProject?.path, t])
+  }, [currentProjectPath, t])
 
   const handleSample = async () => {
     if (!currentProject || running) return

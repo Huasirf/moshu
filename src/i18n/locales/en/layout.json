@@ -72,17 +72,17 @@
       "title": "Give your story a new direction",
       "description": "Describe your creative intent. The assistant reads the current project and adjusts related settings, characters and future chapter plans. It asks you about important uncertainties.",
       "example": "Bring the antagonist’s exit forward, then adjust the following plot and relationships. Keep the existing prose for now, and ask me about anything uncertain.",
-      "hint": "Open the AI assistant on the right. A project and generation model are needed. To revise existing prose, specify the chapter and the change."
+      "hint": "Open AI chat below the manuscript. Open a project and configure a generation model; name the chapter and change when editing existing text."
     },
     "history": {
       "title": "See what changed, and undo it",
       "description": "The assistant records its content revisions. Review the impact and before-and-after text, then undo a revision if the affected content has not changed again.",
-      "hint": "Use “Story revision history” in the assistant header. For prose, try “Rewrite the latest unfinalized draft of chapter 2 in third person.” Finalized, archived and older drafts are protected."
+      "hint": "Open “To review” in the left sidebar to see changes and revision history. For prose, try “Rewrite the latest unfinalized draft of chapter 2 in third person.” Finalized, archived and older drafts are protected."
     },
     "blueprints": {
       "title": "Know what each chapter needs to do",
       "description": "Blueprints collect the chapter purpose, key events, cast and suspense. Edit them yourself or generate them with AI, then ask the assistant to connect the next part of the story.",
-      "hint": "Open a project → Chapter blueprints in the left sidebar. Save your edits. Blueprints are plans; chapter prose is in Drafts."
+      "hint": "Open a book and select the chapter planning action in its sidebar. Save your edits. Blueprints are plans; chapter prose is in Drafts."
     },
     "rehearsal": {
       "title": "Rehearse three possible directions",
@@ -92,7 +92,48 @@
     "models": {
       "title": "Two steps to start writing together",
       "description": "Add your own generation model, then create or open a novel project. If you use local Ollama, start its service first.",
-      "hint": "Open Settings in the top bar. Generation models write prose. Full-text knowledge search works without an embedding model; vector search requires one."
+      "hint": "Open Settings at the bottom of the sidebar. Generation models write prose. Full-text knowledge search works without an embedding model; vector search requires one."
     }
+  },
+  "workbench": {
+    "projectsAndTools": "Projects and tools",
+    "tools": "Writing tools",
+    "moreTools": "More tools",
+    "materials": "Materials",
+    "world": "World",
+    "rules": "Rules",
+    "dock": "Conversation and tasks",
+    "chat": "AI chat",
+    "read": "Read",
+    "edit": "Edit",
+    "characters": "{{count}} characters",
+    "chapter": "Chapter {{number}}"
+  },
+  "workbenchFrame": {
+    "books": "Bookshelf and tasks",
+    "document": "Manuscript",
+    "thread": "Task",
+    "mainViews": "Main content",
+    "inspect": "Inspector",
+    "revealInspector": "Open inspector",
+    "hideInspector": "Hide inspector",
+    "swap": "Swap manuscript and inspector",
+    "dragSwap": "Drag to swap panels",
+    "resizeInspector": "Resize the right column",
+    "local": "Local library",
+    "localHint": "Manuscripts and tasks are stored on this device. Models can be provided by external services.",
+    "openConsole": "Run panel",
+    "resizeConsole": "Resize run panel",
+    "pending": "{{count}} pending",
+    "workflowActivity": "Writing workflows running: {{count}}",
+    "chapterDesk": "Chapter desk",
+    "threadLabel": "Current task",
+    "unsaved": "Unsaved edits",
+    "close": "Close",
+    "reading": "Reading",
+    "editing": "Editing",
+    "expandTabs": "Open documents",
+    "showBrief": "Chapter brief",
+    "chooseBook": "Choose a book to get started"
   }
 }

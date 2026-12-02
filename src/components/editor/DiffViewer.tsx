@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { ArrowLeftRight, Check, X } from 'lucide-react'
+import { ArrowLeftRight, Check, MessageSquarePlus, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 interface DiffViewerProps {
@@ -15,6 +15,8 @@ interface DiffViewerProps {
   onAccept?: (text: string) => void
   /** 拒绝修改回调 */
   onReject?: () => void
+  initialMode?: 'side' | 'inline'
+  onComment?: (line: { side: 'before' | 'after'; number: number; text: string }) => void
 }
 
 interface DiffLine {
@@ -35,11 +37,13 @@ export default function DiffViewer({
   modifiedLabel,
   onAccept,
   onReject,
+  initialMode = 'side',
+  onComment,
 }: DiffViewerProps) {
   const { t } = useTranslation('editors')
   const resolvedOriginalLabel = originalLabel ?? t('diffViewer.original')
   const resolvedModifiedLabel = modifiedLabel ?? t('diffViewer.revised')
-  const [mode, setMode] = useState<'side' | 'inline'>('side')
+  const [mode, setMode] = useState<'side' | 'inline'>(initialMode)
 
   // 计算差异
   const diffLines = useMemo(() => computeDiff(original, modified), [original, modified])
@@ -111,7 +115,7 @@ export default function DiffViewer({
       {mode === 'side' ? (
         <SideBySideView diffLines={diffLines} originalLabel={resolvedOriginalLabel} modifiedLabel={resolvedModifiedLabel} />
       ) : (
-        <InlineView diffLines={diffLines} />
+        <InlineView diffLines={diffLines} onComment={onComment} />
       )}
     </div>
   )
@@ -191,12 +195,30 @@ function SideBySideView({ diffLines, originalLabel, modifiedLabel }: {
 }
 
 /** 内联视图 */
-function InlineView({ diffLines }: { diffLines: DiffLine[] }) {
-  return (
-    <div className="flex-1 overflow-y-auto font-mono text-xs leading-5 p-0">
-      {diffLines.map((d, i) => (
+function InlineView({ diffLines, onComment }: { diffLines: DiffLine[]; onComment?: DiffViewerProps['onComment'] }) {
+  const { t } = useTranslation('panels')
+  const groups = useMemo(() => {
+    const result: Array<{ start: number; end: number; folded: boolean }> = []
+    let start = 0
+    while (start < diffLines.length) {
+      let end = start + 1
+      if (onComment && diffLines[start].type === 'same') {
+        while (end < diffLines.length && diffLines[end].type === 'same') end++
+      }
+      if (end - start > 6) {
+        const from = start === 0 ? start : start + 2
+        const to = end === diffLines.length ? end : end - 2
+        if (from > start) result.push({ start, end: from, folded: false })
+        result.push({ start: from, end: to, folded: true })
+        if (end > to) result.push({ start: to, end, folded: false })
+      } else result.push({ start, end, folded: false })
+      start = end
+    }
+    return result
+  }, [diffLines, onComment])
+  const lines = (start: number, end: number) => diffLines.slice(start, end).map((d, i) => (
         <div
-          key={i}
+          key={start + i}
           className="px-4 py-0.5"
           style={{
             backgroundColor:
@@ -213,8 +235,18 @@ function InlineView({ diffLines }: { diffLines: DiffLine[] }) {
           <span className="inline-block w-8 text-right mr-2 opacity-30">{d.lineNew ?? ''}</span>
           <span className="mr-1">{d.type === 'add' ? '+' : d.type === 'remove' ? '-' : ' '}</span>
           {d.content}
+          {onComment && d.type !== 'same' && d.content.trim() && <button type="button" className="diff-line-note"
+            aria-label={t('inspector.commentLine', { line: d.lineOld ?? d.lineNew })} onClick={() => onComment({
+              side: d.type === 'remove' ? 'before' : 'after', number: (d.lineOld ?? d.lineNew)!, text: d.content,
+            })}><MessageSquarePlus size={12} /></button>}
         </div>
-      ))}
+      ))
+  return (
+    <div className="flex-1 overflow-y-auto font-mono text-xs leading-5 p-0">
+      {groups.map(group => group.folded ? <details className="inbox-unchanged" key={group.start}>
+        <summary>{t('inspector.unchanged', { count: group.end - group.start })}</summary>
+        {lines(group.start, group.end)}
+      </details> : lines(group.start, group.end))}
     </div>
   )
 }
@@ -306,6 +338,29 @@ function longestCommonSubsequence(a: string[], b: string[]): string[] {
 
 /** 大文本降级：只保留完全相同的行 */
 function simpleFallback(a: string[], b: string[]): string[] {
-  const bSet = new Set(b)
-  return a.filter((line) => bSet.has(line))
+  // Only ordered matches are valid anchors. Repeated headings and blank lines
+  // in long manuscripts must not make a pointer run past the end of the text.
+  const positions = new Map<string, number[]>()
+  b.forEach((line, index) => {
+    const list = positions.get(line)
+    if (list) list.push(index)
+    else positions.set(line, [index])
+  })
+  const anchors: string[] = []
+  let next = 0
+  for (const line of a) {
+    const matches = positions.get(line)
+    if (!matches) continue
+    let low = 0, high = matches.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if (matches[mid] < next) low = mid + 1
+      else high = mid
+    }
+    if (low < matches.length) {
+      anchors.push(line)
+      next = matches[low] + 1
+    }
+  }
+  return anchors
 }

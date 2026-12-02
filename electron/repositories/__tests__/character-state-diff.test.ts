@@ -32,7 +32,7 @@ describe('diffDynamicState', () => {
       powerLevel: '淬体四重',
       talents: ['十倍痛觉'],
       appearance: '大幅改写（固定档案，不应出现在差异里）',
-    } as any
+    }
     const changes = diffDynamicState(before, after)
     expect(changes.map((c) => c.field)).toEqual(['powerLevel'])
     expect(changes[0].before).toBe('淬体三重')

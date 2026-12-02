@@ -6,8 +6,9 @@ import { useCharacterStore } from '../../stores/character-store'
 import { globalEventBus } from '../../shared/event-bus'
 import type { StoryRevision, StoryRevisionRequest } from '../../shared/story-revision'
 import type { NovelConfig } from '../../shared/ipc-channels'
+import { parseDraftIdFromPath } from '../editor-persistence'
 
-const configMap: Record<string, keyof NovelConfig> = { genre: 'genre', subGenre: 'subGenre', writingStyle: 'writingStyle', narrativePov: 'narrativePOV', globalGuidance: 'globalGuidance', goldenFinger: 'goldenFinger', synopsis: 'coreOutline', worldbuilding: 'worldSetting', charactersArch: 'protagonistProfile' }
+const configMap: Record<string, keyof NovelConfig> = { genre: 'genre', subGenre: 'subGenre', writingStyle: 'writingStyle', reviewGuidance: 'reviewGuidance', narrativePov: 'narrativePOV', globalGuidance: 'globalGuidance', goldenFinger: 'goldenFinger', synopsis: 'coreOutline', worldbuilding: 'worldSetting', charactersArch: 'protagonistProfile' }
 export function assertStoryProject(projectPath: string) {
   const state = useProjectStore.getState()
   if (state.loading || state.currentProject?.path !== projectPath) throw new Error('项目已切换，本次操作已停止。')
@@ -46,8 +47,12 @@ export function refreshAfterStoryRevision(projectPath: string, revision: StoryRe
     if (change.kind === 'draft') {
       const filePath = `moshu://draft/${change.id}`
       const editor = useEditorStore.getState()
-      for (const tab of editor.tabs) if (!tab.dirty && tab.type === 'chapter' && tab.filePath === filePath) editor.syncTabContent(tab.id, value)
-      if (revision.status === 'applied') editor.openFile({ id: filePath, filePath, name: change.title, type: 'chapter', content: value })
+      const open = editor.tabs.filter(tab => tab.type === 'chapter' && parseDraftIdFromPath(tab.filePath ?? '') === Number(change.id))
+      for (const tab of open) if (!tab.dirty) editor.syncTabContent(tab.id, value)
+      if (revision.status === 'applied') {
+        if (open.length) editor.setActiveTab(open[0].id)
+        else editor.openFile({ id: filePath, filePath, name: change.title, type: 'chapter', content: value })
+      }
       continue
     }
     if (change.kind !== 'core') continue

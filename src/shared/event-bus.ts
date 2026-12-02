@@ -14,6 +14,7 @@ export type GlobalEventType =
   | 'WORKFLOW_COMPLETE'
   | 'BLUEPRINTS_UPDATED'
   | 'STORY_REVISED'
+  | 'COMPOSE_NOTE'
   | 'WORKFLOW_ERROR'
   // --- 架构后处理 ---
   | 'ARCH_POSTPROCESS_UPDATED'
@@ -30,6 +31,7 @@ export type GlobalEventType =
   | 'SYSTEM_NOTICE'
 
 export interface EventPayloadMap {
+  'COMPOSE_NOTE': { projectPath: string; conversationId: string | null; text: string; chapterNumber?: number }
   'STORY_REVISED': { projectPath: string; revision: import('./story-revision').StoryRevision }
   'BLUEPRINTS_UPDATED': { projectPath: string; count: number }
   'REFRESH_RESOURCE': {

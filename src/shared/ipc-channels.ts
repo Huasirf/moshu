@@ -6,9 +6,149 @@ import type {
   RuleItem, RuleSnapshotMeta, RuleSnapshotFull,
   TimelineEvent, TimelineConfig, TimelineIssue,
 } from './rule-timeline'
+import type { AuthorCoreConfig, AuthorCoreSnapshot, AuthorDraftRequest, AuthorDraftResponse, AuthorWritingExecution, AuthorWritingReceipt } from './author-core'
+import type { AuthorJob, AuthorJobEvent, AuthorJobRequest, AuthorStudioStatus, AuthorMemoryDraft, AuthorMemoryEntry, AuthorMemoryMutation, AuthorReferenceDraft, AuthorReferenceEntry, AuthorStyleTrialReviewRequest, AuthorStyleTrialReviewResult } from './author-studio'
+import type { AuthorLessonAttempt, AuthorLessonFeedback, AuthorLessonFeedbackInput, AuthorMemoryBatchRequest, AuthorMemoryBatchResult, AuthorMemoryHistoryPage, AuthorMemoryHistoryRequest, AuthorMemoryRestoreRequest } from './author-studio'
+import type { AuthorGrowthProfile, AuthorGrowthState } from './author-growth'
+import type { InspectorBookField } from './inspector-book-text'
+import type { AuthorRuntimeActivity, AuthorRuntimePatch, AuthorRuntimePlugin, AuthorRuntimeState } from './author-runtime'
+import type { AuthorActivityPage, AuthorActivityQuery, AuthorAutonomyPatch, AuthorAutonomyState, AuthorResearchState, ResearchScheduleDraft } from './author-research'
+import type { AuthorBookRequestInput, AuthorConversationInvokeChannels, AuthorConversationPage, AuthorConversationPageQuery, AuthorResourceRequestDecision } from './author-conversation'
+import type { AuthorCycleInvokeChannels } from './author-cycle'
+import type { AuthorDiaryEntry, AuthorDiaryPage, AuthorDiaryQuery, AuthorDiarySettings, AuthorDiaryWriteInput, AuthorLifeReplyInput, AuthorVisitPage, AuthorVisitQuery, AuthorWakeInput, AuthorWakeResult } from './author-life'
+import type { AuthorAppointment, AuthorAppointmentInput, AuthorAppointmentKey, AuthorWakeSettings, AuthorWakeState } from './author-life'
+import type { AuthorRoomInvokeChannels } from './author-rooms'
+import type { TransferInvokeChannels } from './author-transfer'
+import type { LegacyImportInvokeChannels } from './author-legacy-import'
+import type { MediaConnectorInvokeChannels } from './author-media-connector'
+import type { AuthorShelfHistory, AuthorShelfItem, AuthorShelfNoteInput, AuthorShelfPage, AuthorShelfQuery, AuthorShelfStatusInput, AuthorShelfWorkInput } from './author-shelf'
+import type { BilibiliAccountStatus } from '../../electron/services/author-bilibili-account'
+import type { StyleLearningInput, StyleLearningPreview } from './style-learning'
+import type { PlatformPolicyDraft, PlatformPolicyEntry, PlatformPolicyProposal } from './platform-policy'
+
+export interface InspectorBookTextSave {
+  projectPath: string
+  field: InspectorBookField
+  expected: string
+  text: string
+}
 
 // ===== 全局配置 =====
 export interface ConfigChannels {
+  'policy:list': { args: []; return: PlatformPolicyEntry[] }
+  'policy:prepare': { args: [draft: PlatformPolicyDraft]; return: PlatformPolicyProposal }
+  'policy:publish': { args: [id: string]; return: PlatformPolicyEntry }
+  'policy:cancel': { args: [id: string]; return: void }
+  'policy:remove': { args: [id: string]; return: void }
+  'author-core:inspect': { args: [endpoint: string]; return: AuthorCoreSnapshot }
+  'author-core:write': { args: [projectPath: string, endpoint: string, requestId: string, draft: AuthorDraftRequest]; return: AuthorDraftResponse }
+  'author-core:cancel': { args: [requestId: string]; return: void }
+  'author-core:write-internal': { args: [projectPath: string, requestId: string, draft: AuthorDraftRequest]; return: AuthorDraftResponse }
+  'author-core:execution-open': { args: [projectPath: string, snapshotId: string]; return: AuthorWritingExecution | null }
+  'author-core:writing-receipts': { args: [projectPath: string]; return: AuthorWritingReceipt[] }
+  'author-core:experience-plan': { args: [projectPath: string, requestId: string, input: import('./author-experience').ExperiencePlanInput]; return: import('./author-experience').ExperiencePlan }
+  'author-core:reading-pick': { args: []; return: import('./author-experience').ReadingPreview | null }
+  'author-core:reading-enroll': { args: [input: import('./author-experience').ReadingEnroll]; return: string }
+  'author-core:reading-study-full': { args: [usage: import('./author-experience').SourceUse]; return: import('./author-experience').ReadingBook | null }
+  'author-core:reading-study-plan': { args: [kind: import('./author-experience').ReadingPlanKind, usage: import('./author-experience').SourceUse]; return: import('./author-experience').ReadingPlan | null }
+  'author-core:reading-plan-list': { args: [sourceId?: string]; return: import('./author-experience').ReadingPlan[] }
+  'author-core:reading-plan-create': { args: [input: import('./author-experience').ReadingPlanCreate]; return: import('./author-experience').ReadingPlan }
+  'author-core:reading-plan-run': { args: [input: import('./author-experience').ReadingPlanMutation]; return: import('./author-experience').ReadingPlan }
+  'author-core:reading-plan-pause': { args: [input: import('./author-experience').ReadingPlanMutation]; return: import('./author-experience').ReadingPlan }
+  'author-core:reading-study-resume': { args: [input: import('./author-experience').ReadingMutation]; return: import('./author-experience').ReadingBook }
+  'author-core:reading-list': { args: []; return: import('./author-experience').ReadingBook[] }
+  'author-core:reading-notes': { args: [sourceId: string]; return: import('./author-experience').ExperienceNote[] }
+  'author-core:reading-note-history': { args: [id: string]; return: import('./author-experience').ExperienceNote[] }
+  'author-core:reading-step': { args: [input: import('./author-experience').ReadingStep]; return: void }
+  'author-core:reading-pause': { args: [input: import('./author-experience').ReadingMutation]; return: void }
+  'author-core:reading-rebind': { args: [input: import('./author-experience').ReadingMutation]; return: void }
+  'author-core:reading-remove': { args: [input: import('./author-experience').ReadingMutation]; return: void }
+  'author-core:reading-usage': { args: [input: import('./author-experience').ReadingMutation & {usage: import('./author-experience').SourceUse}]; return: void }
+  'author-core:reading-schedule': { args: [input: import('./author-experience').ReadingMutation & {scheduled: boolean}]; return: void }
+  'author-core:reading-feedback': { args: [input: import('./author-experience').ExperienceFeedback]; return: void }
+  'author-core:learning-list': { args: [input?: import('./author-learning').LearningDecisionQuery]; return: import('./author-learning').LearningDecisionPage }
+  'author-core:directive-list': { args: []; return: import('./author-learning').OwnerDirective[] }
+  'author-core:directive-change': { args: [input: import('./author-learning').OwnerDirectiveChange]; return: import('./author-learning').OwnerDirective | null }
+  'author-core:main-thread-id': { args: []; return: string }
+  'author-core:main-thread-event': { args: [id: string]; return: import('./author-conversation').AuthorConversationEvent | null }
+  'author-core:main-thread-page': { args: [input?: AuthorConversationPageQuery]; return: AuthorConversationPage }
+  'author-core:main-thread-read': { args: [id: string]; return: void }
+  'author-core:main-thread-reply': { args: [input: AuthorLifeReplyInput]; return: import('./author-conversation').AuthorConversationEvent }
+  'author-core:wake': { args: [input: AuthorWakeInput]; return: AuthorWakeResult }
+  'author-core:wake-prefs-get': { args: []; return: AuthorWakeState }
+  'author-core:wake-prefs-update': { args: [input: AuthorWakeSettings]; return: AuthorWakeState }
+  'author-core:appointment-page': { args: []; return: AuthorAppointment[] }
+  'author-core:appointment-save': { args: [input: AuthorAppointmentInput]; return: AuthorAppointment }
+  'author-core:appointment-cancel': { args: [input: AuthorAppointmentKey]; return: AuthorAppointment }
+  'author-core:visit-page': { args: [input?: AuthorVisitQuery]; return: AuthorVisitPage }
+  'author-core:diary-page': { args: [input?: AuthorDiaryQuery]; return: AuthorDiaryPage }
+  'author-core:diary-settings': { args: [input: AuthorDiarySettings]; return: AuthorDiarySettings }
+  'author-core:diary-write': { args: [input?: AuthorDiaryWriteInput]; return: AuthorDiaryEntry }
+  'author-core:shelf-page': { args: [query: AuthorShelfQuery]; return: AuthorShelfPage }
+  'author-core:shelf-history': { args: [id: string, beforeRevision?: number]; return: AuthorShelfHistory }
+  'author-core:shelf-note': { args: [input: AuthorShelfNoteInput]; return: AuthorShelfItem }
+  'author-core:shelf-save-work': { args: [input: AuthorShelfWorkInput]; return: AuthorShelfItem }
+  'author-core:shelf-status': { args: [input: AuthorShelfStatusInput]; return: AuthorShelfItem }
+  'author-core:request-decide': { args: [input: AuthorResourceRequestDecision]; return: import('./author-conversation').AuthorConversationEvent }
+  'author-core:request-book': { args: [input: AuthorBookRequestInput]; return: import('./author-conversation').AuthorConversationEvent | null }
+  'author-core:snapshot-get': { args: [id?: string, followGrowth?: boolean]; return: AuthorCoreSnapshot | null }
+  'author-core:snapshot-publish': { args: []; return: AuthorCoreSnapshot }
+  'author-core:status': { args: []; return: AuthorStudioStatus }
+  'author-core:set-model': { args: [modelId: string | null, role?: 'daily' | 'prose']; return: void }
+  'author-core:job-list': { args: [authorId: string]; return: AuthorJob[] }
+  'author-core:job-start': { args: [input: AuthorJobRequest]; return: AuthorJob }
+  'author-core:job-events': { args: [jobId: string, afterSequence: number]; return: AuthorJobEvent[] }
+  'author-core:job-stop': { args: [jobId: string]; return: AuthorJob | null }
+  'author-core:memory-query': { args: [input: { scope: 'author'; projectPath?: string; query?: string; includeInactive?: boolean }]; return: AuthorMemoryEntry[] }
+  'author-core:memory-propose': { args: [input: AuthorMemoryDraft]; return: void }
+  'author-core:memory-mutate': { args: [input: AuthorMemoryMutation]; return: void }
+  'author-core:memory-review-batch': { args: [input: AuthorMemoryBatchRequest]; return: AuthorMemoryBatchResult }
+  'author-core:lesson-feedback-attempt': { args: [id: string]; return: AuthorLessonAttempt }
+  'author-core:lesson-feedback-submit': { args: [input: AuthorLessonFeedbackInput]; return: AuthorLessonFeedback }
+  'author-core:growth-state': { args: []; return: AuthorGrowthState }
+  'author-core:growth-unread': { args: []; return: number }
+  'author-core:growth-settings': { args: [input: AuthorGrowthProfile]; return: AuthorGrowthProfile }
+  'author-core:growth-read': { args: [id: string]; return: void }
+  'author-core:memory-history': { args: [input: AuthorMemoryHistoryRequest]; return: AuthorMemoryHistoryPage }
+  'author-core:memory-restore': { args: [input: AuthorMemoryRestoreRequest]; return: void }
+  'author-core:memory-index-rebuild': { args: []; return: number }
+  'author-core:reference-list': { args: [input: { kind?: AuthorReferenceDraft['kind']; query?: string }]; return: AuthorReferenceEntry[] }
+  'author-core:reference-get': { args: [id: string]; return: AuthorReferenceEntry | null }
+  'author-core:reference-edit': { args: [input: import('./author-studio').AuthorReferenceEdit]; return: AuthorReferenceEntry }
+  'author-core:reference-create': { args: [input: AuthorReferenceDraft]; return: AuthorReferenceEntry }
+  'author-core:reference-remove': { args: [id: string]; return: void }
+  'author-core:reference-candidates': { args: [input?: { kind?: AuthorReferenceDraft['kind']; query?: string }]; return: AuthorReferenceEntry[] }
+  'author-core:reference-adopt': { args: [id: string]; return: boolean }
+  'author-core:runtime-get': { args: []; return: AuthorRuntimeState }
+  'author-core:runtime-update': { args: [patch: AuthorRuntimePatch]; return: AuthorRuntimeState }
+  'author-core:plugin-check': { args: [id: string]; return: AuthorRuntimePlugin }
+  'author-core:activity-list': { args: []; return: AuthorRuntimeActivity[] }
+  'author-core:activity-export': { args: []; return: boolean }
+  'author-core:autonomy-get': { args: []; return: AuthorAutonomyState }
+  'author-core:autonomy-update': { args: [input: AuthorAutonomyPatch]; return: AuthorAutonomyState }
+  'author-core:activity-page': { args: [input?: AuthorActivityQuery]; return: AuthorActivityPage }
+  'author-core:activity-detail': { args: [id: string]; return: import('./author-research').AuthorActivityDetail | null }
+  'author-core:research-list': { args: []; return: AuthorResearchState }
+  'author-core:research-start': { args: [input: { topic?: string; scheduleId?: string }]; return: string | null }
+  'author-core:research-stop': { args: [id: string]; return: void }
+  'author-core:research-schedule-save': { args: [input: ResearchScheduleDraft]; return: void }
+  'author-core:research-schedule-remove': { args: [id: string, expectedRevision: number]; return: void }
+  'author-core:account-begin': { args: []; return: BilibiliAccountStatus }
+  'author-core:account-status': { args: [id?: string]; return: BilibiliAccountStatus }
+  'author-core:account-confirm': { args: [id: string]; return: BilibiliAccountStatus }
+  'author-core:account-check': { args: []; return: BilibiliAccountStatus }
+  'author-core:account-disconnect': { args: []; return: BilibiliAccountStatus }
+  'author-core:bilibili-subtitles': { args: [input: import('../../electron/services/author-bilibili-subtitles').BilibiliSubtitleInput, useAccount: boolean]; return: import('../../electron/services/author-bilibili-subtitles').BilibiliSubtitleResult & { referenceToken?: string } }
+  'author-core:bilibili-subtitles-import': { args: [input: { referenceToken: string; cueIndexes: number[] }]; return: AuthorReferenceEntry[] }
+  'author-core:envoy-configure': { args: []; return: { version: string; capabilities: string[] } | null }
+  'author-core:envoy-read': { args: [url: string]; return: import('../../electron/services/author-envoy').AuthorEnvoyReadResult }
+  'author-core:envoy-disable': { args: []; return: void }
+  'author-core:backup-create': { args: []; return: import('../../electron/services/author-backup-service').AuthorBackupManifest | null }
+  'author-core:backup-preview': { args: []; return: Omit<import('../../electron/services/author-backup-service').AuthorRestorePreview, 'stagePath' | 'stagingDirectory'> | null }
+  'author-core:style-import-preview': { args: [input: StyleLearningInput]; return: StyleLearningPreview | null }
+  'author-core:style-trial-list': { args: [projectPath?: string]; return: AuthorMemoryEntry[] }
+  'author-core:style-trial-review': { args: [input: AuthorStyleTrialReviewRequest]; return: AuthorStyleTrialReviewResult }
+  'author-core:style-import-commit': { args: [input: import('./style-learning').StyleLearningCommit | string]; return: AuthorMemoryEntry[] }
   'config:get': {
     args: []
     return: GlobalConfig
@@ -28,6 +168,8 @@ export interface GlobalConfig {
   defaultModelId: string | null
   defaultEmbeddingModelId?: string | null
   defaultImageModelId?: string | null
+  authorCoreModelId?: string | null
+  authorCoreProseModelId?: string | null
   editorFontSize: number
   editorFontFamily: string
   autoSaveInterval: number
@@ -42,7 +184,7 @@ export interface GlobalConfig {
 // ===== 项目管理 =====
 export interface ProjectChannels {
   'project:create': {
-    args: [config: { name: string; path: string; genre: string; targetAudience: string }]
+    args: [config: { name: string; path: string; genre: string; targetAudience: string }, preserveOpenBook?: boolean]
     return: { success: boolean; projectId: string; projectPath?: string; error?: string }
   }
   'project:open': {
@@ -250,6 +392,7 @@ export interface ProjectData {
 }
 
 export interface NovelConfig {
+  authorCore?: AuthorCoreConfig
   genre: string
   subGenre: string
   targetAudience: string
@@ -259,11 +402,13 @@ export interface NovelConfig {
   narrativePOV: 'third_limited' | 'first_person' | 'third_omniscient' | 'multi_pov'
   coreOutline: string
   worldSetting: string
-  /** 规则区·判定细则：属性成长、精神力恢复、伤势治疗、试炼结算等硬规则 */
+  /** 本书规则区 */
   rulebook?: string
   goldenFinger: string
   protagonistProfile: string
   globalGuidance: string
+  /** 本书的补充审稿标准 */
+  reviewGuidance?: string
   writingStyle?: string
   styleReference?: string
   referenceWorks?: string
@@ -366,10 +511,10 @@ import type { ProjectCoreData } from '../../electron/repositories/project-core-r
 import type { BlueprintData } from '../../electron/repositories/blueprint-repository'
 import type { CharacterData, CharacterStateData } from '../../electron/repositories/character-repository'
 import type { ChapterImageData } from '../../electron/repositories/chapter-image-repository'
-import type { DraftMeta, DraftFull } from '../../electron/repositories/draft-repository'
+import type { DraftMeta, DraftFull, DraftCreateInput, CandidateDraftState } from '../../electron/repositories/draft-repository'
 import type { ChapterSearchOptions, ChapterSearchResult } from '../../electron/repositories/chapter-search-repository'
 import type { RevisionMeta, RevisionFull } from '../../electron/repositories/revision-repository'
-import type { ReviewMeta, ReviewFull } from '../../electron/repositories/review-repository'
+import type { ReviewMeta, ReviewFull, ReviewCommitInput } from '../../electron/repositories/review-repository'
 import type { RehearsalContext } from './story-rehearsal'
 import type { PostProcessRunData, PostProcessStepData } from '../../electron/repositories/post-process-repository'
 import type { ForeshadowingData } from '../../electron/repositories/foreshadowing-repository'
@@ -404,6 +549,8 @@ import type {
 // ===== 数据库操作 =====
 export interface DatabaseChannels {
   'agent:state-read': { args: []; return: string | null }
+  'agent:threads-read': { args: []; return: import('./author-thread-storage').SavedThreads }
+  'agent:threads-write': { args: [patch: import('./author-thread-storage').ThreadStoragePatch]; return: void }
   'agent:state-write': { args: [serialized: string]; return: void }
   'story:index': { args: [projectPath: string, query?: string, offset?: number]; return: import('./story-revision').StoryIndex }
   'story:read': { args: [projectPath: string, request: import('./story-revision').StoryReadRequest]; return: import('./story-revision').StoryReadResult }
@@ -418,7 +565,8 @@ export interface DatabaseChannels {
   'db:backup-open-dir': { args: []; return: { success: boolean; error?: string } }
 
   // 1. project_core
-  'db:project-core-get': { args: []; return: ProjectCoreData | null }
+  'db:project-core-get': { args: [projectPath?: string]; return: ProjectCoreData | null }
+  'db:inspector-book-text-save': { args: [input: InspectorBookTextSave]; return: void }
   'db:project-core-update': { args: [data: Partial<ProjectCoreData>]; return: { success: boolean; error?: string } }
 
   // 1.1 rule_items — 结构化规则库
@@ -445,17 +593,17 @@ export interface DatabaseChannels {
   'db:timeline-config-get': { args: []; return: TimelineConfig }
   'db:timeline-config-save': { args: [config: Partial<TimelineConfig>]; return: TimelineConfig }
   'db:timeline-validate': { args: []; return: TimelineIssue[] }
-  'db:timeline-context': { args: [chapterNumber: number]; return: string }
+  'db:timeline-context': { args: [chapterNumber: number, includeUpcoming?: boolean]; return: string }
 
   // 2. blueprints
-  'db:blueprint-get-all': { args: [projectPath?: string]; return: BlueprintData[] }
+  'db:blueprint-get-all': { args: [projectPath?: string, range?: { start: number; end: number }]; return: BlueprintData[] }
   'db:blueprint-get': { args: [chapterNumber: number]; return: BlueprintData | null }
   'db:blueprint-upsert': { args: [data: BlueprintData, projectPath?: string]; return: { success: boolean; error?: string } }
   'db:blueprint-commit': { args: [items: BlueprintData[], deleted: number[], expected: BlueprintData[], projectPath: string]; return: { success: boolean; error?: string } }
   'db:blueprint-upsert-many': { args: [items: BlueprintData[], projectPath?: string]; return: { success: boolean; error?: string } }
   'db:blueprint-update-notes': { args: [chapterNumber: number, notes: string]; return: { success: boolean; error?: string } }
   /** 把下游章节蓝图标记为 'stale'（上游大纲改动后待刷新，只改 status） */
-  'db:blueprint-mark-stale': { args: [chapterNumbers: number[]]; return: { success: boolean; updated?: number; error?: string } }
+  'db:blueprint-mark-stale': { args: [chapterNumbers: number[], projectPath?: string]; return: { success: boolean; updated?: number; error?: string } }
 
   // 3. characters
   'db:character-get-all': { args: []; return: CharacterData[] }
@@ -475,11 +623,12 @@ export interface DatabaseChannels {
   'db:chapter-image-delete': { args: [id: number]; return: { success: boolean; error?: string } }
 
   // 4. drafts
-  'db:draft-create': { args: [params: { chapterNumber: number; version: number; source: 'write' | 'rewrite'; content: string; wordCount: number }]; return: { success: boolean; id?: number; error?: string } }
+  'db:draft-candidate-state': { args: [projectPath: string, chapterNumber: number]; return: CandidateDraftState }
+  'db:draft-create': { args: [params: DraftCreateInput, projectPath?: string]; return: { success: boolean; id?: number; version?: number; error?: string } }
   'db:draft-list': { args: [chapterNumber: number]; return: DraftMeta[] }
   'db:draft-list-all': { args: []; return: DraftMeta[] }
   'db:draft-get-meta': { args: [id: number]; return: DraftMeta | null }
-  'db:draft-get-full': { args: [id: number]; return: DraftFull | null }
+  'db:draft-get-full': { args: [id: number, projectPath?: string]; return: DraftFull | null }
   'db:draft-get-latest': { args: [chapterNumber: number]; return: DraftMeta | null }
   'db:draft-get-finalized': { args: [chapterNumber: number]; return: DraftMeta | null }
   'db:draft-get-max-finalized-chapter': { args: []; return: number }
@@ -507,7 +656,10 @@ export interface DatabaseChannels {
   'db:search-chapters': { args: [query: string, options?: ChapterSearchOptions]; return: ChapterSearchResult }
 
   // 5. revisions
-  'db:revision-create': { args: [params: { baseDraftId: number; revisionIndex: number; revisionType: 'refine' | 'review-fix'; userPrompt?: string; reviewSourceId?: number; content: string; wordCount: number }]; return: { success: boolean; id?: number; error?: string } }
+  'db:revision-list-pending': { args: [projectPath: string]; return: import('../../electron/repositories/revision-repository').PendingRevision[] }
+  'db:revision-preview': { args: [projectPath: string, id: number]; return: { before: string; after: string; version: string; stale?: boolean } }
+  'db:revision-resolve': { args: [projectPath: string, id: number, version: string, decision: 'accept' | 'discard']; return: import('./story-revision').StoryRevision | null }
+  'db:revision-create': { args: [params: { baseDraftId: number; revisionIndex: number; revisionType: 'refine' | 'review-fix'; userPrompt?: string; reviewSourceId?: number; content: string; wordCount: number } | { selection: import('./selection-revision').SelectionRevisionRequest }]; return: { success: boolean; id?: number; error?: string } }
   'db:revision-list': { args: [baseDraftId: number]; return: RevisionMeta[] }
   'db:revision-get-pending': { args: [baseDraftId: number]; return: RevisionMeta[] }
   'db:revision-get-full': { args: [id: number]; return: RevisionFull | null }
@@ -521,6 +673,7 @@ export interface DatabaseChannels {
   'db:review-get-latest': { args: [baseDraftId: number]; return: ReviewFull | null }
   'db:review-get-full': { args: [id: number]; return: ReviewFull | null }
   'db:review-next-index': { args: [baseDraftId: number]; return: number }
+  'db:review-commit': { args: [input: ReviewCommitInput]; return: number }
 
   // 7. post_process
   'db:post-process-create-run': { args: [params: { triggerSourceType: string; triggerSourceId: string; sourceLabel: string; steps: Array<{ key: string; label: string; critical: boolean }> }]; return: { success: boolean; id?: string; error?: string } }
@@ -881,12 +1034,15 @@ export interface AppChannels {
 }
 
 export interface AppEvents {
+  'author-core:open-letter': string
   /** 主进程拦截到窗口关闭，请渲染进程先保存未保存的编辑 */
   'app:before-close': undefined
 }
 
 // ===== 合并所有频道 =====
 export type AllInvokeChannels = ConfigChannels & ProjectChannels & FileChannels & LLMChannels & DatabaseChannels & KnowledgeBaseChannels & ImportChannels & MCPChannels & AppChannels
+  & AuthorRoomInvokeChannels & MediaConnectorInvokeChannels & TransferInvokeChannels & LegacyImportInvokeChannels
+  & AuthorConversationInvokeChannels & AuthorCycleInvokeChannels
 export type AllEventChannels = LLMStreamEvents & AppEvents
 
 /** 提取 invoke 频道名 */

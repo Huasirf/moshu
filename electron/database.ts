@@ -11,7 +11,7 @@ import { closeAllConnections as closeAllLanceConnections } from './vector-store'
 import { snapshotDatabaseSync, pruneBackups } from './db-backup'
 import { startAutoBackup, stopAutoBackup } from './db-auto-backup'
 import { migrateLegacyProjectDir, LEGACY_PROJECT_DIR, LEGACY_DB_NAME, DB_NAME } from './utils/legacy-migration'
-import { PLATFORM_DEFAULT_STYLE } from './default-style'
+import { LEGACY_DEFAULT_STYLE } from './default-style'
 
 const require = createRequire(import.meta.url)
 const Database = require('better-sqlite3') as typeof import('better-sqlite3')
@@ -52,8 +52,8 @@ export function initProjectDatabase(projectPath: string): void {
     throw e
   }
   currentProjectPath = projectPath
-  // 新项目首次打开时写入平台通用风格（已有档案的项目不动）
-  seedDefaultStyleProfile(projectDb)
+  // 把旧版自动风格保留为可选档案，已有手工编辑留在原项目。
+  archiveLegacyStyleProfile(projectDb)
   // 后台滚动备份（间隔与保留份数见 db-auto-backup.ts）
   startAutoBackup(projectDb, projectPath)
   console.log(`[MoShu DB] 项目数据库已打开: ${dbPath}`)
@@ -93,6 +93,15 @@ function addColumnIfMissing(db: BetterSqlite3.Database, table: string, column: s
     }
   } catch (e) {
     console.warn(`[MoShu DB] 迁移 ${table}.${column} 失败:`, e)
+  }
+}
+
+/** 迁移专用补列：失败必须抛出，避免列没加上却仍把 user_version 升上去 */
+function addColumnStrict(db: BetterSqlite3.Database, table: string, column: string, ddl: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`)
+    console.log(`[MoShu DB] 迁移：为 ${table} 补列 ${column}`)
   }
 }
 
@@ -262,6 +271,22 @@ function migrateV6ToV7(db: BetterSqlite3.Database): void {
 }
 
 /**
+ * v7 → v8：草稿记录作者来源快照（标准作者 / 人格作者）。
+ * 旧草稿保持 NULL，读回为 undefined；新库建表时也已包含该列，本迁移幂等。
+ */
+function migrateV7ToV8(db: BetterSqlite3.Database): void {
+  addColumnStrict(db, 'drafts', 'writer_json', `writer_json TEXT`)
+}
+
+function migrateV8ToV9(db: BetterSqlite3.Database): void {
+  addColumnStrict(db, 'project_core', 'author_core_json', 'author_core_json TEXT')
+}
+
+function migrateV9ToV10(db: BetterSqlite3.Database): void {
+  addColumnStrict(db, 'revisions', 'selection_json', 'selection_json TEXT')
+}
+
+/**
  * 有序迁移列表：第 i 项把 user_version 从 i 升到 i + 1。
  * 新增迁移只能追加到末尾，已发布的迁移不要修改。
  */
@@ -273,6 +298,9 @@ const MIGRATIONS: Array<(db: BetterSqlite3.Database) => void> = [
   migrateV4ToV5,
   migrateV5ToV6,
   migrateV6ToV7,
+  migrateV7ToV8,
+  migrateV8ToV9,
+  migrateV9ToV10,
 ]
 
 /** 当前应用支持的 schema 版本号 */
@@ -318,29 +346,27 @@ function migrateProjectDatabase(db: BetterSqlite3.Database, projectPath: string)
       })()
       console.log(`[MoShu DB] schema 迁移完成: v${version} → v${version + 1}`)
     } catch (e) {
-      console.warn(`[MoShu DB] schema 迁移 v${version} → v${version + 1} 失败，已回滚，下次打开项目时重试:`, e)
-      return
+      console.error(`[MoShu DB] schema 迁移 v${version} → v${version + 1} 失败，已回滚，拒绝以旧版本继续运行:`, e)
+      throw e
     }
   }
 }
 
 /**
- * 平台通用风格种子：仅当项目库还没有任何风格档案时写入并激活。
- * 已有档案（用户自建或旧项目）不覆盖；失败只告警，不影响项目打开。
+ * 归档与旧自动种子完全相同的档案。保留原规则和提示，书内可显式启用。
  */
-function seedDefaultStyleProfile(db: BetterSqlite3.Database): void {
+function archiveLegacyStyleProfile(db: BetterSqlite3.Database): void {
   try {
-    const exists = db.prepare('SELECT 1 FROM style_profiles LIMIT 1').get()
-    if (exists) return
     db.prepare(`
-      INSERT INTO style_profiles (name, is_active, rules_json, prompt_hint)
-      VALUES (?, 1, ?, ?)
+      UPDATE style_profiles
+      SET name = ?, is_active = 0
+      WHERE name = ? AND rules_json = ? AND prompt_hint = ?
     `).run(
-      PLATFORM_DEFAULT_STYLE.name,
-      JSON.stringify(PLATFORM_DEFAULT_STYLE.rules),
-      PLATFORM_DEFAULT_STYLE.promptHint,
+      '旧版预设·冷硬求生（待归属）',
+      LEGACY_DEFAULT_STYLE.name,
+      JSON.stringify(LEGACY_DEFAULT_STYLE.rules),
+      LEGACY_DEFAULT_STYLE.promptHint,
     )
-    console.log('[MoShu DB] 已写入平台通用写作风格')
   } catch (e) {
     console.warn('[MoShu DB] 写入平台通用写作风格失败:', e)
   }
@@ -363,6 +389,9 @@ function migrateSchema(db: BetterSqlite3.Database) {
   addColumnIfMissing(db, 'project_core', 'style_reference', `style_reference TEXT DEFAULT ''`)
   addColumnIfMissing(db, 'project_core', 'art_style', `art_style TEXT DEFAULT ''`)
   addColumnIfMissing(db, 'project_core', 'negative_prompt', `negative_prompt TEXT DEFAULT ''`)
+  addColumnIfMissing(db, 'project_core', 'review_guidance', `review_guidance TEXT DEFAULT ''`)
+  addColumnIfMissing(db, 'project_core', 'banned_terms_json', `banned_terms_json TEXT DEFAULT '[]'`)
+  addColumnIfMissing(db, 'project_core', 'replacements_json', `replacements_json TEXT DEFAULT '{}'`)
   // 小说配置正文种子字段（此前误用架构四大件列存储，导致保存后清空，补齐独立列）
   addColumnIfMissing(db, 'project_core', 'core_outline', `core_outline TEXT DEFAULT ''`)
   addColumnIfMissing(db, 'project_core', 'world_setting', `world_setting TEXT DEFAULT ''`)
@@ -376,7 +405,7 @@ function migrateSchema(db: BetterSqlite3.Database) {
  */
 const P1_TABLES_DDL = `
     -- ============================================================
-    -- P1. 资产总表（item / location / skill / faction / secret / number；
+    -- P1. 资产总表（item / location / skill / faction / secret / event / number；
     --     character 仍以 characters 表为准，此处仅保留类型位以便统一引用）
     -- ============================================================
     CREATE TABLE IF NOT EXISTS canon_items (
@@ -667,6 +696,7 @@ function createTables(db: BetterSqlite3.Database) {
       source TEXT DEFAULT 'write',                -- write/rewrite
       content_id INTEGER NOT NULL,                -- FK -> contents
       word_count INTEGER DEFAULT 0,               -- 字数缓存
+      writer_json TEXT,                           -- 作者来源快照 JSON（旧草稿为 NULL）
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (content_id) REFERENCES contents(id) ON DELETE RESTRICT
@@ -685,6 +715,7 @@ function createTables(db: BetterSqlite3.Database) {
       status TEXT DEFAULT 'pending',              -- pending/merged/discarded
       merged_to_draft_id INTEGER,                 -- 合并产出的新 draft
       user_prompt TEXT DEFAULT '',                -- 用户指导
+      selection_json TEXT,                        -- 选段修稿的起点和版本凭证
       review_source_id INTEGER,                   -- 关联审稿 ID
       content_id INTEGER NOT NULL,                -- FK -> contents
       word_count INTEGER DEFAULT 0,               -- 字数缓存

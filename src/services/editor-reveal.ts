@@ -17,6 +17,8 @@ export interface EditorRevealRequest {
   text: string
   /** 搜索时是否区分大小写（就近重新定位时沿用） */
   caseSensitive?: boolean
+  /** 读者主动带着选区切换到编辑器，供原位编辑。搜索结果仍只高亮。 */
+  select?: boolean
 }
 
 /** 请求有效期 */
