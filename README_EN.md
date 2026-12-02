@@ -37,6 +37,10 @@ Open the built-in author studio to work with conversations, reading notes, writi
 
 The optional standalone `author-core` service loads a local persona file and exposes a prose-writing endpoint on loopback. Its setup and protocol are documented separately. [Standalone service](author-core/README.md)
 
+## Sample chapters
+
+MoShu's built-in Persona Author used Gemini (model ID `gemini-3.8-flash`) to draft and revise two fictional chapters, *The Umbrella Repair Ticket* and *The Last Ferry*. The Chinese showcase includes the complete revised outputs, prompts, and review notes. [Read the sample chapters](docs/samples/gemini-persona-chapters.md)
+
 ## Run from source
 
 Use Node.js 22 and pnpm 10 to match the repository CI. Packaged releases appear on the MoShu release page. [Releases](https://github.com/Huasirf/moshu/releases)
