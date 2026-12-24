@@ -4,7 +4,7 @@
  * 管理所有可用的 Skill（基于 SKILL.md 的模块化知识包）。
  * 支持：
  * - 内置 Skill（随 墨枢 发布的预设 Skill）
- * - 用户 Skill（用户放在 ~/.moshu/skills/ 下的自定义 Skill）
+ * - 用户 Skill（用户放在 F:\MoShu\config/skills/ 下的自定义 Skill）
  * - 项目 Skill（放在项目的 .moshu/skills/ 下的项目级 Skill）
  *
  * Skill 格式兼容 Cursor 的 SKILL.md 生态。
@@ -141,7 +141,7 @@ class SkillRegistryImpl {
     // 注册内置 Skill
     registerBuiltinSkills(this)
 
-    // 加载用户 Skill（~/.moshu/skills/）
+    // 加载用户 Skill（F:\MoShu\config/skills/）
     try {
       const moshuHome = await ipc.invoke('config:get-moshu-home')
       const userSkillsDir = `${moshuHome}/skills`

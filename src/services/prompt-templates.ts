@@ -3113,7 +3113,7 @@ Requirements:
   },
 ]
 
-/** 全局自定义覆盖 Prompt 缓存（~/.moshu/prompts/） */
+/** 全局自定义覆盖 Prompt 缓存（F:\MoShu\config/prompts/） */
 const customPrompts: Map<string, PromptTemplate> = new Map()
 const archivedGlobalPrompts = new Map<string, PromptTemplate>()
 let customPromptsLoaded = false
@@ -3142,7 +3142,7 @@ export function clearProjectCustomPrompts(): void {
   projectCustomPrompts.clear()
 }
 
-/** 加载全局自定义 Prompt 覆盖（从 ~/.moshu/prompts/ 目录） */
+/** 加载全局自定义 Prompt 覆盖（从 F:\MoShu\config/prompts/ 目录） */
 export async function loadCustomPrompts(): Promise<void> {
   const load = ++customPromptLoad
   const loaded = new Map<string, PromptTemplate>()
@@ -3258,7 +3258,7 @@ export function getAllPromptTemplates(): PromptTemplate[] {
   return all
 }
 
-/** 保存全局自定义 Prompt 到 ~/.moshu/prompts/ */
+/** 保存全局自定义 Prompt 到 F:\MoShu\config/prompts/ */
 export async function saveCustomPrompt(template: PromptTemplate): Promise<boolean> {
   try {
     const { ipc } = await import('./ipc-client')

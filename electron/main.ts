@@ -32,13 +32,17 @@ let win: BrowserWindow | null
 let isQuitting = false
 let authorMaintenanceFinished = false
 
+// 把 Electron 自身的用户数据（缓存、本地存储等）也收进 MoShu 根目录下的 config/electron，
+// 不再散落在系统 AppData\Roaming\moshu；必须在 ready 之前设置。
+app.setPath('userData', path.join(MOSHU_HOME, 'electron'))
+
 // 仅测试用途：设置 MOSHU_DEBUG_PORT 时开放 CDP 调试端口，供外部脚本驱动渲染进程。
 // 未设置该环境变量时对正常运行零影响。
 if (process.env.MOSHU_DEBUG_PORT) {
   app.commandLine.appendSwitch('remote-debugging-port', process.env.MOSHU_DEBUG_PORT)
 }
 
-// 同一时间只允许一个实例：两个实例会同时打开同一个项目库、同时改写 ~/.moshu 下的配置，互相覆盖
+// 同一时间只允许一个实例：两个实例会同时打开同一个项目库、同时改写 config 下的配置，互相覆盖
 const isPrimaryInstance = app.requestSingleInstanceLock()
 if (!isPrimaryInstance) {
   app.quit()

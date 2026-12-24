@@ -80,7 +80,7 @@
 ## 当前解绑与保留方式
 
 - **旧自动种子档案**：当前 `electron/database.ts` 的 `archiveLegacyStyleProfile()` 不再为新项目插入默认风格。仅当档案的名称、规则和提示与旧种子完全一致时，才改名为 `旧版预设·冷硬求生（待归属）` 并设为 `is_active = 0`；已编辑档案不改动。作者可在原书明确启用留存档案。
-- **原始全局 JSON**：当前 `getLegacyGlobalPrompt()` 对未显式发布且含明确旧书痕迹的全局覆盖作待归属判定。旧 JSON 留在 `~/.moshu/prompts/<key>.json` 供审阅，发布同名新模板前原样归档到 `<key>.pending-assignment`。待归属版本停用，可从模板设置保存到对应作品。
+- **原始全局 JSON**：当前 `getLegacyGlobalPrompt()` 对未显式发布且含明确旧书痕迹的全局覆盖作待归属判定。旧 JSON 留在 `F:\MoShu\config/prompts/<key>.json` 供审阅，发布同名新模板前原样归档到 `<key>.pending-assignment`。待归属版本停用，可从模板设置保存到对应作品。
 - **目录兼容检查**：`usesLegacyLedger` 和属性账校验只在书内文本命中旧特征时运行，属于旧书兼容路径，不是新书默认。若该书没有明确规则，不应启用。
 - **风格扫描器**：面板、句长等旧阈值只在本书显式启用留存预设时运行。平台基础保留重复套话的提示，本书禁词独立配置。
 

@@ -1,4 +1,4 @@
-const { _electron: electron } = require('playwright')
+﻿const { _electron: electron } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -7,7 +7,7 @@ const path = require('node:path')
 
 const root = path.resolve(__dirname, '../..')
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'moshu-author-qa-'))
-const env = { ...process.env, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local') }
+const env = { ...process.env, MOSHU_ROOT: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local') }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.VITE_DEV_SERVER_URL
 delete env.BRAVE_SEARCH_API_KEY
@@ -97,7 +97,7 @@ async function boot() {
   page.on('pageerror', error => errors.push(error.message))
   page.setDefaultTimeout(12000)
   await page.waitForFunction(() => window.moshuAPI)
-  assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, '.moshu'))
+  assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, 'config'))
   await page.evaluate(() => {
     localStorage.setItem('moshu-feature-tour-v1', 'seen')
     localStorage.setItem('moshu-locale', 'zh-CN')
@@ -367,7 +367,8 @@ async function main() {
   assert.equal(await page.locator('.author-studio-chat-shell').count(), 0)
   await page.getByRole('button', { name: '连接与账号', exact: true }).click()
   const runtimePanel = page.locator('.author-runtime')
-  await runtimePanel.getByText('读取指定链接', { exact: true }).waitFor({ state: 'attached' })
+  await runtimePanel.locator('label').filter({ has: page.getByText('联网权限', { exact: true }) })
+    .locator('option[value="link_only"]').waitFor({ state: 'attached' })
   await runtimePanel.getByRole('button', { name: '连接器', exact: true }).click()
   await runtimePanel.getByText('B 站账号', { exact: true }).waitFor()
   await page.locator('.author-hub-nav').getByRole('button', { name: '学习', exact: true }).click()
@@ -387,7 +388,7 @@ async function main() {
   assert.equal(await api('llm:get-default-model'), null)
   await page.mouse.click(8, 8)
 
-  await page.locator('.author-hub-nav').getByRole('button', { name: '大肥鱼的窝', exact: true }).click()
+  await page.locator('.author-hub-nav').getByRole('button', { name: '人格主页', exact: true }).click()
   await page.locator('.author-studio-subnav').getByRole('button', { name: '对话', exact: true }).click()
   const composer = page.getByRole('textbox', { name: '发给人格作者' })
   await composer.fill('请帮我试写一段。')
@@ -546,7 +547,7 @@ async function main() {
   assert.match(trialCard.style.evidence[0].locator, /^L\d+-\d+ \[\d+,\d+\)/)
   assert.equal(trialCard.style.examplePairs[0].why, '动作改变了可感知的状态。')
   assert.deepEqual(await api('author-core:memory-query', { ...memoryQuery, query: trialCard.title }), [])
-  assert(fs.existsSync(path.join(profile, '.moshu', 'author-style-trial.sqlite')))
+  assert(fs.existsSync(path.join(profile, 'config', 'author-style-trial.sqlite')))
   assert.deepEqual((await api('author-core:style-trial-list')).map(entry => entry.id), [trialCard.id])
   await assert.rejects(() => api('author-core:style-trial-review', {
     id: trialCard.id, expectedRevision: trialCard.revision + 1, decision: 'approve',
@@ -592,7 +593,7 @@ async function main() {
   await memoryNav.getByRole('button', { name: '成长观察', exact: true }).waitFor()
   assert.equal(await page.locator('.author-studio').getByRole('button', { name: '打开作者对话', exact: true }).count(), 0)
   await page.locator('.author-studio-memory-page > .author-page-heading select').selectOption({ label: '渡口测试书' })
-  await page.locator('.author-hub-nav').getByRole('button', { name: '大肥鱼的窝', exact: true }).click()
+  await page.locator('.author-hub-nav').getByRole('button', { name: '人格主页', exact: true }).click()
   await page.locator('.author-studio-subnav').getByRole('button', { name: '住所', exact: true }).click()
   const chatToggle = page.locator('.author-studio').getByRole('button', { name: '打开作者对话', exact: true })
   assert.equal(await chatToggle.getAttribute('aria-expanded'), 'false')

@@ -42,7 +42,7 @@ export function registerConfigController() {
     }
   })
 
-  /** 获取 ~/.moshu 路径 */
+  /** 获取 F:\MoShu\config 路径 */
   ipcMain.handle('config:get-moshu-home', async () => {
     return MOSHU_HOME
   })

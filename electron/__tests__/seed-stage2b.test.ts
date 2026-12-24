@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest'
+﻿import { describe, expect, it } from 'vitest'
 import { initProjectDatabase, closeProjectDatabase } from '../database'
 import { AssetRepository, type AssetInput } from '../repositories/asset-repository'
 
-const PROJECT = 'F:\\MSnovel\\开局误入高阶试炼'
+const PROJECT = 'F:\\MoShu\\books\\开局误入高阶试炼'
 const CANDIDATE = '候选池·未定章，卷一不主动引用'
 
 const equipment: AssetInput[] = [

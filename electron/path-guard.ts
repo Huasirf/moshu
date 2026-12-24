@@ -3,12 +3,12 @@
  *
  * 放行范围：
  * - 当前打开的项目目录：读写
- * - ~/.moshu/prompts：读写；~/.moshu/skills：只读
+ * - config/prompts：读写；config/skills：只读
  * - 本次运行中用户经系统对话框选中的位置：选文件夹 → 读写；选文件 → 只读
  *
  * 无论是否落在上述范围内，一律拒绝：
- * - ~/.moshu 根目录本身、根目录下的文件（config.json、models.json、recent-projects.json、mcp_config.json
- *   以及它们的 .bak / .corrupt 副本等）、~/.moshu/logs
+ * - config 根目录本身、根目录下的文件（config.json、models.json、recent-projects.json、mcp_config.json
+ *   以及它们的 .bak / .corrupt 副本等）、config/logs
  * - 任意位置的 .moshu/moshu.db*、.moshu/lancedb、.moshu/backups（项目数据只能经由主进程的库接口读写）
  *
  * 判定方式：要求绝对路径 → path.resolve 规整 → 对最近的已存在祖先做 realpath
@@ -93,19 +93,19 @@ function deny(kind: 'forbidden' | 'outside' | 'invalid', error: string): PathChe
 }
 
 /**
- * ~/.moshu 内的判定：prompts 读写、skills 只读；根目录本身、根目录下的文件与 logs 一律拒绝。
- * 返回 null 表示不在 ~/.moshu 内，或是 ~/.moshu 下的其他子目录（例如用户把项目放在这里），交给后续规则。
+ * config 内的判定：prompts 读写、skills 只读；根目录本身、根目录下的文件与 logs 一律拒绝。
+ * 返回 null 表示不在 config 内，或是 config 下的其他子目录（例如用户把项目放在这里），交给后续规则。
  */
 function moshuHomeVerdict(canonical: string, access: PathAccess, moshuHome: string): 'allow' | PathCheckResult | null {
   if (!isPathInside(canonical, moshuHome)) return null
   if (isPathInside(canonical, path.join(moshuHome, 'prompts'))) return 'allow'
   if (isPathInside(canonical, path.join(moshuHome, 'skills'))) {
-    return access === 'read' ? 'allow' : deny('forbidden', '~/.moshu/skills 为只读目录')
+    return access === 'read' ? 'allow' : deny('forbidden', 'config/skills 为只读目录')
   }
 
   const rel = path.relative(foldCase(moshuHome), foldCase(canonical))
   const segments = rel === '' ? [] : rel.split(path.sep)
-  const protectedMessage = '~/.moshu 下的配置文件（模型与 API Key、全局配置、最近项目等）只能由应用自身读写'
+  const protectedMessage = 'config 下的配置文件（模型与 API Key、全局配置、最近项目等）只能由应用自身读写'
   if (segments.length === 0 || segments[0] === 'logs') return deny('forbidden', protectedMessage)
   if (segments.length === 1) {
     // 根目录下的条目：只有已存在的子目录按普通规则判断，其余（配置文件及其副本、将来新增的文件）一律拒绝
@@ -148,7 +148,7 @@ function validateInput(target: unknown): PathCheckResult {
   return { ok: true, path: resolved }
 }
 
-/** 受保护位置判定：返回 'allow'（~/.moshu 下的放行目录）/ 拒绝结果 / null（交给后续规则） */
+/** 受保护位置判定：返回 'allow'（config 下的放行目录）/ 拒绝结果 / null（交给后续规则） */
 function protectedVerdict(canonical: string, access: PathAccess, moshuHome: string, original: string): 'allow' | PathCheckResult | null {
   const home = moshuHomeVerdict(canonical, access, canonicalizePath(moshuHome))
   if (home) return home
@@ -179,7 +179,7 @@ export function evaluatePathAccess(target: unknown, access: PathAccess, ctx: Pat
 
   return deny(
     'outside',
-    `无权${access === 'write' ? '写入' : '读取'}该路径：${original}（仅允许当前项目、~/.moshu/prompts 以及通过对话框选择的位置）`,
+    `无权${access === 'write' ? '写入' : '读取'}该路径：${original}（仅允许当前项目、config/prompts 以及通过对话框选择的位置）`,
   )
 }
 
@@ -253,7 +253,7 @@ export function evaluateProjectOpenAccess(
   if (!input.ok) return input
   const canonical = canonicalizePath(input.path)
   const verdict = protectedVerdict(canonical, 'write', ctx.moshuHome, projectPath as string)
-  if (verdict === 'allow') return deny('forbidden', '不能把 ~/.moshu 下的应用目录作为项目打开')
+  if (verdict === 'allow') return deny('forbidden', '不能把 config 下的应用目录作为项目打开')
   if (verdict) return verdict
   if (isKnownProject(input.path) || coveredByGrant(canonical, 'write', ctx.grants)) return input
   return deny('outside', '请通过「打开项目」对话框选择项目文件夹')
@@ -285,7 +285,7 @@ export function evaluateProjectCreateAccess(projectDir: unknown, ctx: PathPolicy
   const result = evaluatePathAccess(projectDir, 'write', ctx)
   if (result.ok) {
     if (moshuHomeVerdict(canonicalizePath(result.path), 'write', canonicalizePath(ctx.moshuHome)) === 'allow') {
-      return deny('forbidden', '不能在 ~/.moshu 下的应用目录里新建项目')
+      return deny('forbidden', '不能在 config 下的应用目录里新建项目')
     }
     return result
   }

@@ -36,9 +36,9 @@
 
 | 用途 | 位置 |
 |---|---|
-| 拆书参考项目（一次性，含原书正文） | `F:\MoShu_e2e\projects\ref-breakdown` |
-| 新书项目（30 章产出） | `F:\MoShu_e2e\projects\moshu-book-01` |
-| 拆书样本、备份、观测脚本输出 | `F:\MoShu_e2e\` |
+| 拆书参考项目（一次性，含原书正文） | `F:\MoShu\archive\e2e\projects\ref-breakdown` |
+| 新书项目（30 章产出） | `F:\MoShu\archive\e2e\projects\moshu-book-01` |
+| 拆书样本、备份、观测脚本输出 | `F:\MoShu\archive\e2e\` |
 | 平台代码 | `F:\MoShu`（不改；仅当阻断且获批后改） |
 
 > 参考项目与新书项目彻底分开，避免原书章节以草稿形式污染新书目录。
@@ -56,7 +56,7 @@
 | 开局 | 第 1–50 章 | 50 | 黄金三章、能力验证、第一次组队与打脸、早期节奏基线 |
 | 中后 | 第 636–654 章 | 19 | 后期境界、势力博弈与钩子密度 |
 
-- 样本文件：`F:\MoShu_e2e\samples\breakdown-sample.txt`（保留原标题，导入时平台按顺序重编号为 1–69）。
+- 样本文件：`F:\MoShu\archive\e2e\samples\breakdown-sample.txt`（保留原标题，导入时平台按顺序重编号为 1–69）。
 - 预计拆书阶段模型调用 ≈ 70 次（1 次全局推演 + 69 次逐章蓝图），向量化走本地 bge-m3。
 
 > 说明：跨区段拼接会让参考项目的章节连续性失真，但参考项目只用于「提炼模式」，不用于写作连续性验证，这是可接受的取舍。
@@ -79,8 +79,8 @@
 
 | 步骤 | 操作 |
 |---|---|
-| E0-1 | 记录 `git rev-parse HEAD` 与 `git diff`，输出到 `F:\MoShu_e2e\backups\pre\pre-change.patch` |
-| E0-2 | 备份 `~/.vela\models.json`、`~/.vela\config.json`（含 API Key 的文件不外传、不写入报告） |
+| E0-1 | 记录 `git rev-parse HEAD` 与 `git diff`，输出到 `F:\MoShu\archive\e2e\backups\pre\pre-change.patch` |
+| E0-2 | 备份 `F:\MoShu\legacy\vela\models.json`、`F:\MoShu\legacy\vela\config.json`（含 API Key 的文件不外传、不写入报告） |
 | E0-3 | 用桌面快捷方式「启动 墨枢（含本地向量服务）」启动，确认窗口、Ollama、bge-m3 就绪 |
 | E0-4 | 设置页确认 Gemini「Gemin-UU / gemini-4-argon-medium」为默认生成模型（用户已实测通过，此处只复核一次） |
 | E0-5 | 生成 §2 的样本文件，记录章数与字数 |
@@ -104,7 +104,7 @@
 
 ### E1 拆书（平台导入工作流）
 
-**操作**：欢迎页 →「导入小说」→ 选择 `breakdown-sample.txt` → 等待自动拆章预览（应显示 69 章）→ 项目名 `参考·种族大逃杀` → 保存路径 `F:\MoShu_e2e\projects\ref-breakdown` → 开始导入（步进模式）。
+**操作**：欢迎页 →「导入小说」→ 选择 `breakdown-sample.txt` → 等待自动拆章预览（应显示 69 章）→ 项目名 `参考·种族大逃杀` → 保存路径 `F:\MoShu\archive\e2e\projects\ref-breakdown` → 开始导入（步进模式）。
 
 **观察点**
 
@@ -124,7 +124,7 @@
 | 蓝图覆盖 | 69/69，且每条有 purpose + keyEvents + suspenseHook |
 | JSON 解析失败率 | ≤ 5%（失败条目可重试） |
 
-**产物**：参考项目、拆书原始输出（复制到 `F:\MoShu_e2e\records\E1-breakdown.json`）。
+**产物**：参考项目、拆书原始输出（复制到 `F:\MoShu\archive\e2e\records\E1-breakdown.json`）。
 
 ---
 
@@ -149,7 +149,7 @@
 
 ### E3 新书立项与设定填充
 
-1. 新建项目 `墨枢·潮渊纪`，路径 `F:\MoShu_e2e\projects\moshu-book-01`，类型：玄幻/科幻（按 §6 提案）。
+1. 新建项目 `墨枢·潮渊纪`，路径 `F:\MoShu\archive\e2e\projects\moshu-book-01`，类型：玄幻/科幻（按 §6 提案）。
 2. 填写小说配置：主角人设、金手指、世界观、核心大纲、`wordsPerChapter = 2000`、全局写作指导（节奏 + 禁用词 + 视角）。
 3. 用 AI 面板（`设角色` / `设资产` / `世界观` 技能）依次生成：主角、3 个核心配角、1 个反派、初始道具 3 件、境界体系 1 套。**写入必须走 MutationPlan 确认卡**，逐条勾选。
 4. 素材库验收：侧栏「资产」按 8 类筛选，逐条打开详情；「现状」面板能看到主角与境界数值；「角色」里关系图谱能打开。
@@ -243,7 +243,7 @@
 
 ### E9 汇总
 
-产出：`F:\MoShu_e2e\records\test-log.md`（逐条：步骤/预期/实际/结论）、问题清单（按阻塞/非阻塞分级）、修复记录、30 章初稿、最终报告。
+产出：`F:\MoShu\archive\e2e\records\test-log.md`（逐条：步骤/预期/实际/结论）、问题清单（按阻塞/非阻塞分级）、修复记录、30 章初稿、最终报告。
 
 ---
 
@@ -361,8 +361,8 @@
 
 ## 9. 备份与改动规范
 
-1. 执行前：`git diff` 存 patch；`git rev-parse HEAD` 记录；备份 `~/.vela` 两个配置。
-2. 每个阶段结束：把项目 `.vela\*.db` 复制到 `F:\MoShu_e2e\backups\<阶段>\`。
+1. 执行前：`git diff` 存 patch；`git rev-parse HEAD` 记录；备份 `F:\MoShu\legacy\vela` 两个配置。
+2. 每个阶段结束：把项目 `.vela\*.db` 复制到 `F:\MoShu\archive\e2e\backups\<阶段>\`。
 3. 任何代码改动前：再存一次 patch；改动后必须过 `typecheck / lint / test / vite build`。
 4. 跑 `vitest` 前若应用刚启动过，先 `pnpm rebuild better-sqlite3` 切回 Node ABI；跑应用前再切回 Electron ABI（启动器会自动处理）。
 5. 不在未备份时执行数据库迁移或批量删改。

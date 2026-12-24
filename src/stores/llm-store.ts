@@ -33,11 +33,11 @@ interface LLMState {
   saveModel: (model: ModelProfile) => Promise<{ success: boolean; error?: string }>
   /** 删除模型 */
   deleteModel: (modelId: string) => Promise<boolean>
-  /** 设置默认生成模型（持久化到 ~/.moshu/config.json） */
+  /** 设置默认生成模型（持久化到 F:\MoShu\config/config.json） */
   setDefaultModel: (modelId: string) => void
-  /** 设置默认向量模型（持久化到 ~/.moshu/config.json） */
+  /** 设置默认向量模型（持久化到 F:\MoShu\config/config.json） */
   setDefaultEmbeddingModel: (modelId: string) => void
-  /** 设置默认文生图模型（持久化到 ~/.moshu/config.json） */
+  /** 设置默认文生图模型（持久化到 F:\MoShu\config/config.json） */
   setDefaultImageModel: (modelId: string) => void
   /** 非流式生成 */
   generate: (
@@ -68,7 +68,7 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
 
   init: async () => {
     if (get().loaded) return
-    // 从 ~/.moshu/ 加载模型列表和默认模型 ID
+    // 从 F:\MoShu\config/ 加载模型列表和默认模型 ID
     await get().loadModels()
     if (ipc.isElectron) {
       const [defaultId, defaultEmbeddingId, defaultImageId] = await Promise.all([

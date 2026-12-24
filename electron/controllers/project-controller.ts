@@ -2,7 +2,7 @@ import { BrowserWindow, ipcMain, dialog, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { readJsonFile, writeJsonFile, RECENT_PROJECTS_PATH } from '../utils/config-utils'
+import { readJsonFile, writeJsonFile, RECENT_PROJECTS_PATH, BOOKS_ROOT } from '../utils/config-utils'
 import { ProjectData } from '../../src/shared/ipc-channels'
 import { DIR_MOSHU_INTERNAL, DIR_PROMPTS, DIR_LEGACY_VELA_INTERNAL } from '../../src/shared/project-paths'
 import { initProjectDatabase, getCurrentProjectPath, closeProjectDatabase, getProjectDb } from '../database'
@@ -403,10 +403,22 @@ export function registerProjectController() {
     }
   })
 
-  ipcMain.handle('dialog:select-folder', async () => {
+  ipcMain.handle('project:default-books-root', () => {
+    try {
+      fs.mkdirSync(BOOKS_ROOT, { recursive: true })
+    } catch (error) {
+      console.warn('[MoShu] 创建书库目录失败:', error)
+    }
+    return BOOKS_ROOT
+  })
+
+  ipcMain.handle('dialog:select-folder', async (_event, defaultPath?: string) => {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory'],
       title: '选择项目保存位置',
+      ...(typeof defaultPath === 'string' && defaultPath && path.isAbsolute(defaultPath) && fs.existsSync(defaultPath)
+        ? { defaultPath }
+        : {}),
     })
     if (result.canceled || result.filePaths.length === 0) return null
     // 用户亲手选中的文件夹（新建项目位置 / 打开项目 / 导出目录）：本次运行内允许读写

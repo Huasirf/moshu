@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FileUp, FolderOpen, BookOpen, Zap, Clock, AlertTriangle } from 'lucide-react'
 import { useProjectStore } from '../../stores/project-store'
@@ -39,6 +39,19 @@ export default function ImportNovelDialog({ open, onClose }: ImportNovelDialogPr
   // 导入流程
   const [importing, setImporting] = useState(false)
 
+  /** 每次打开时把保存位置默认指向书库目录（{MoShu 根}/book） */
+  useEffect(() => {
+    if (!open) return
+    let mounted = true
+    Promise.resolve().then(async () => {
+      try {
+        const root = await ipc.invoke('project:default-books-root')
+        if (mounted && root) setSavePath(root)
+      } catch { /* 取不到默认目录时留空，用户可手动选择 */ }
+    })
+    return () => { mounted = false }
+  }, [open])
+
   /** 选择文件 */
   const handleSelectFiles = useCallback(async () => {
     const files = await ipc.invoke('dialog:select-novel-files')
@@ -76,9 +89,9 @@ export default function ImportNovelDialog({ open, onClose }: ImportNovelDialogPr
 
   /** 选择保存路径 */
   const handleSelectFolder = useCallback(async () => {
-    const selected = await ipc.invoke('dialog:select-folder')
+    const selected = await ipc.invoke('dialog:select-folder', savePath.trim() || undefined)
     if (selected) setSavePath(selected)
-  }, [])
+  }, [savePath])
 
   /** 执行导入 */
   const handleImport = useCallback(async () => {

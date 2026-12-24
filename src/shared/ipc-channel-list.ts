@@ -138,7 +138,7 @@ export const INVOKE_CHANNELS = [
   'mcp:call-tool', 'mcp:connect', 'mcp:disconnect', 'mcp:disconnect-all', 'mcp:get-config-path',
   'mcp:get-servers-status', 'mcp:list-resources', 'mcp:list-tools', 'mcp:load-config',
   // 项目
-  'project:create', 'project:delete', 'project:open', 'project:recent-list', 'project:remove-recent', 'project:reveal', 'project:save', 'project:update-config',
+  'project:create', 'project:default-books-root', 'project:delete', 'project:open', 'project:recent-list', 'project:remove-recent', 'project:reveal', 'project:save', 'project:update-config',
   'project:registry-list', 'project:registry-pin', 'project:registry-forget', 'project:registry-refresh',
   // 作品修改
   'story:apply', 'story:history', 'story:index', 'story:read', 'story:undo',

@@ -44,6 +44,9 @@ function Fail($msg) {
 
 if (-not (Test-Path $ProjectRoot)) { Fail "Project directory not found: $ProjectRoot" }
 
+# 书库（books/）与全局配置（config/）都放在 MoShu 根目录下；显式传给应用，避免打包版装到别处时找不到
+$env:MOSHU_ROOT = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath
+
 # ---------- 0. Toolchain ----------
 if ($Dev) {
   $pnpm = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
@@ -59,7 +62,7 @@ if ($Dev) {
   }
 } else {
   if (-not $PackagedExecutable) {
-    $PackagedExecutable = Join-Path $ProjectRoot 'release\persona-learning-migration-final-20261127\win-unpacked\墨枢.exe'
+    $PackagedExecutable = Join-Path $ProjectRoot 'release\0.3.0\win-unpacked\墨枢.exe'
   }
   if (-not (Test-Path -LiteralPath $PackagedExecutable -PathType Leaf)) {
     Fail "MoShu executable not found: $PackagedExecutable"

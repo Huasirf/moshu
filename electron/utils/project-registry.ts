@@ -1,5 +1,5 @@
 /**
- * 项目登记表（~/.moshu/projects.json）
+ * 项目登记表（F:\MoShu\config/projects.json）
  *
  * 与「最近项目」的区别：
  * - recent-projects.json 只记录最近打开过的路径，用于快速回访；

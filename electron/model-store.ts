@@ -1,5 +1,5 @@
 ﻿/**
- * 模型配置存储（~/.moshu/models.json）
+ * 模型配置存储（F:\MoShu\config/models.json）
  *
  * - API Key 经 Electron safeStorage 加密后存为 apiKeyEnc（Windows 上由 DPAPI 保护的密钥加密），文件里不留明文；
  *   系统不支持加密时（例如部分 Linux 桌面没有密钥环）退回明文保存并告警。
@@ -7,7 +7,7 @@
  * - 渲染进程只拿到打码后的 Key（••••••••+末 4 位）。保存 / 测试连接 / 文生图时收到打码值，表示「沿用已保存的 Key」；
  *   但只有接口地址未改时才沿用，否则拿到 moshuAPI 的页面就能让主进程把已保存的 Key 发往任意地址。
  *
- * 注意：加密密钥与当前系统账户（及应用数据目录）绑定。把 ~/.moshu 拷到另一台电脑或另一个账户后 Key 无法解密，
+ * 注意：加密密钥与当前系统账户（及应用数据目录）绑定。把 F:\MoShu\config 拷到另一台电脑或另一个账户后 Key 无法解密，
  * 界面上会显示为未填写，重新填写即可。
  */
 import { safeStorage } from 'electron'
@@ -164,5 +164,5 @@ const electronCipher: KeyCipher = {
   decrypt: (encoded) => safeStorage.decryptString(Buffer.from(encoded, 'base64')),
 }
 
-/** 应用使用的模型配置存储（~/.moshu/models.json + safeStorage） */
+/** 应用使用的模型配置存储（F:\MoShu\config/models.json + safeStorage） */
 export const modelStore = createModelStore({ filePath: MODELS_CONFIG_PATH, cipher: electronCipher })

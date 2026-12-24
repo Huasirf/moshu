@@ -187,6 +187,11 @@ export interface ProjectChannels {
     args: [config: { name: string; path: string; genre: string; targetAudience: string }, preserveOpenBook?: boolean]
     return: { success: boolean; projectId: string; projectPath?: string; error?: string }
   }
+  /** 新建/导入小说的默认书库根目录（{MoShu 根}/book） */
+  'project:default-books-root': {
+    args: []
+    return: string
+  }
   'project:open': {
     args: [projectPath: string]
     return: { success: boolean; project: ProjectData | null; error?: string }
@@ -232,7 +237,7 @@ export interface ProjectChannels {
     return: { success: boolean }
   }
   'dialog:select-folder': {
-    args: []
+    args: [defaultPath?: string]
     return: string | null
   }
 }
@@ -429,7 +434,7 @@ export interface FileNode {
   children?: FileNode[]
 }
 
-/** 项目登记表条目（~/.moshu/projects.json），供主页工作台展示 */
+/** 项目登记表条目（F:\MoShu\config/projects.json），供主页工作台展示 */
 export interface ProjectRegistryEntry {
   id: string
   name: string

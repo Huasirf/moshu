@@ -110,7 +110,7 @@ describe('path-guard：主进程文件访问约束', () => {
       if (r.ok) expect(fs.existsSync(r.path)).toBe(false)
     })
 
-    it('~/.moshu：prompts 读写、skills 只读，配置文件及其副本、logs、根目录本身一律拒绝', () => {
+    it('config：prompts 读写、skills 只读，配置文件及其副本、logs、根目录本身一律拒绝', () => {
       expect(ok(path.join(home, 'prompts', 'chapter.json'), 'write')).toBe(true)
       expect(ok(path.join(home, 'skills', 'demo', 'SKILL.md'), 'read')).toBe(true)
       expect(kind(path.join(home, 'skills', 'demo', 'SKILL.md'), 'write')).toBe('forbidden')
@@ -122,14 +122,14 @@ describe('path-guard：主进程文件访问约束', () => {
       expect(kind(home, 'read')).toBe('forbidden')
     })
 
-    it('授权覆盖 ~/.moshu 所在目录时，配置文件仍然拒绝', () => {
+    it('授权覆盖 config 所在目录时，配置文件仍然拒绝', () => {
       const c: Ctx = { ...ctx, grants: [{ path: guard.canonicalizePath(root), access: 'write' }] }
       expect(kind(path.join(home, 'models.json'), 'read', c)).toBe('forbidden')
       expect(kind(path.join(proj, '.moshu', 'moshu.db'), 'write', c)).toBe('forbidden')
       expect(ok(path.join(outsideDir, 'secret.txt'), 'read', c)).toBe(true)
     })
 
-    it('~/.moshu 下用户自建的子目录按普通规则判断（项目可以放在这里）', () => {
+    it('config 下用户自建的子目录按普通规则判断（项目可以放在这里）', () => {
       const inner = path.join(home, 'my-novel')
       touch(path.join(inner, 'a.txt'))
       expect(ok(path.join(inner, 'a.txt'), 'read', { ...ctx, projectPath: inner })).toBe(true)
@@ -184,7 +184,7 @@ describe('path-guard：主进程文件访问约束', () => {
       expect(guard.evaluateProjectOpenAccess(other, granted, noneKnown).ok).toBe(true)
     })
 
-    it('未知目录、只读授权的目录、~/.moshu 下的应用目录不能打开', () => {
+    it('未知目录、只读授权的目录、config 下的应用目录不能打开', () => {
       const r1 = guard.evaluateProjectOpenAccess(outsideDir, ctx, noneKnown)
       expect(r1.ok ? 'ok' : r1.kind).toBe('outside')
       const readOnly: Ctx = { ...ctx, grants: [{ path: guard.canonicalizePath(importDir), access: 'read' }] }
@@ -217,7 +217,7 @@ describe('path-guard：主进程文件访问约束', () => {
       expect(guard.evaluateProjectCreateAccess(outsideDir, granted).ok).toBe(true)
     })
 
-    it('不能建在 ~/.moshu 根目录或应用目录里', () => {
+    it('不能建在 config 根目录或应用目录里', () => {
       const c = { ...noProject, moshuHome: home }
       const r1 = guard.evaluateProjectCreateAccess(path.join(home, '新书'), c)
       expect(r1.ok ? 'ok' : r1.kind).toBe('forbidden')

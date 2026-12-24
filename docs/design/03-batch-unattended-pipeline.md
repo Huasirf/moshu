@@ -134,7 +134,7 @@ export function createBatchGenerateWorkflow(opts: BatchOptions): WorkflowDefinit
 
 `generateStream` 第三参已支持 `modelId`。需前置改造（与文档#2 共用）：`base-command.ts` 的 `callLLM/callLLMWithBuilder` 透传可选 `modelId` 到 `generateStream`。各子 Command 从 `opts.models` 取对应任务的 modelId：写稿用强模型、审稿/去AI味用便宜或本地模型，显著降本。
 
-> 注：当前"默认模型"存于 `~/.vela/config.json`（`llm:get-default-model`）。若已有"按用途指派模型"的配置结构（README 提及），batch 直接读取；否则本功能顺带补一个 `taskModels` 配置项。**实现前需核实**该配置是否已存在。
+> 注：当前"默认模型"存于 `F:\MoShu\legacy\vela/config.json`（`llm:get-default-model`）。若已有"按用途指派模型"的配置结构（README 提及），batch 直接读取；否则本功能顺带补一个 `taskModels` 配置项。**实现前需核实**该配置是否已存在。
 
 ### 3.6 LLM 调用韧性：重试 + 备用模型（长跑必需前置）
 
@@ -170,7 +170,7 @@ export function createBatchGenerateWorkflow(opts: BatchOptions): WorkflowDefinit
 ## 4. 开跑前成本预估与确认
 
 - **调用量预估**：`(endChapter-startChapter+1) × 每章预计 LLM 调用数(写1 + 审N + 修N + 去AI味1) × 每次约 word_number token`。
-- **金额预估（顺带补 USD/￥ 估算）**：vela 目前只统计 token/次数，**不算钱**（核实：全库无 `cost/pricing/单价` 相关代码）。批量场景建议顺带补一张"模型→单价（输入/输出 /1K token）"表（放 `~/.vela/config.json` 的 `taskModels` 旁或模型档案 `ModelProfile` 上），用预估 token × 单价给出金额区间。落地成本很小，但对"一次跑几百章"的心理预期很关键。
+- **金额预估（顺带补 USD/￥ 估算）**：vela 目前只统计 token/次数，**不算钱**（核实：全库无 `cost/pricing/单价` 相关代码）。批量场景建议顺带补一张"模型→单价（输入/输出 /1K token）"表（放 `F:\MoShu\legacy\vela/config.json` 的 `taskModels` 旁或模型档案 `ModelProfile` 上），用预估 token × 单价给出金额区间。落地成本很小，但对"一次跑几百章"的心理预期很关键。
 - 弹确认框（含"可能消耗大量 token/额度"警告 + 金额区间），对标 libriscribe 的开跑确认。
 - 结合已有 `stats-service`（`db:get-llm-stats`）在跑完后给实际 token 用量汇总；若补了单价表，同时给实际花费。
 
@@ -182,7 +182,7 @@ export function createBatchGenerateWorkflow(opts: BatchOptions): WorkflowDefinit
 ## 6. 数据库
 
 - **无需新表、无需新 IPC**。全部复用现有 draft/review/revision 表与 `db:*` 通道。
-- 仅"按任务派模型"若无现成配置，需在 `~/.vela/config.json` 加一个 `taskModels` 字段（小改 config-controller）。
+- 仅"按任务派模型"若无现成配置，需在 `F:\MoShu\legacy\vela/config.json` 加一个 `taskModels` 字段（小改 config-controller）。
 
 ## 7. 依赖关系与落地顺序
 

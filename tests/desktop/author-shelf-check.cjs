@@ -1,4 +1,4 @@
-// Usage: node tests/desktop/author-shelf-check.cjs [packaged executable]
+﻿// Usage: node tests/desktop/author-shelf-check.cjs [packaged executable]
 const { _electron: electron } = require('playwright')
 const { randomUUID } = require('node:crypto')
 const fs = require('node:fs')
@@ -10,7 +10,7 @@ const assert = require('node:assert/strict')
 const root = path.resolve(__dirname, '../..')
 const executablePath = process.argv[2] && path.resolve(process.argv[2])
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'moshu-shelf-qa-'))
-const env = { ...process.env, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local') }
+const env = { ...process.env, MOSHU_ROOT: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local') }
 for (const key of ['ELECTRON_RUN_AS_NODE', 'VITE_DEV_SERVER_URL', 'BRAVE_SEARCH_API_KEY', 'BOCHA_SEARCH_API_KEY']) delete env[key]
 
 const modelId = 'shelf-fixture-model'
@@ -49,7 +49,7 @@ async function main() {
     page.on('pageerror', error => errors.push(error.message))
     const api = (channel, ...args) => page.evaluate(([name, params]) => window.moshuAPI.invoke(name, ...params), [channel, args])
     await page.waitForFunction(() => window.moshuAPI)
-    assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, '.moshu'))
+    assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, 'config'))
     await page.evaluate(() => {
       localStorage.setItem('moshu-feature-tour-v1', 'seen')
       localStorage.setItem('moshu-locale', 'zh-CN')
@@ -97,7 +97,7 @@ async function main() {
     await notes.getByRole('button', { name: '标记完成', exact: true }).click()
     await waitFor(() => api('author-core:shelf-page', { kind: 'note', status: 'done' }), result => result.items.length === 1)
 
-    await studio.getByRole('button', { name: '大肥鱼的窝', exact: true }).click()
+    await studio.getByRole('button', { name: '人格主页', exact: true }).click()
     await studio.getByRole('button', { name: '作品', exact: true }).click()
     const works = studio.getByRole('region', { name: '她的作品', exact: true })
     await works.getByRole('button', { name: '从试写保存作品', exact: true }).click()

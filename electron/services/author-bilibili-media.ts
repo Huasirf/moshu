@@ -2,9 +2,10 @@ import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { MOSHU_HOME } from '../utils/config-utils'
 import type { ModelProfile } from '../../src/shared/ipc-channels'
 import type { AuthorMediaSettings, ResearchMediaReceipt } from '../../src/shared/author-media-connector'
 import { biliObject, bilibiliId, bilibiliReferer, bilibiliUserAgent, boundedBody, publicBilibiliData } from './author-bilibili-discovery'
@@ -34,7 +35,7 @@ const exec = promisify(execFile)
 const maximumDownload = 8 * 1024 * 1024
 function ffmpeg() {
   if (process.env.MOSHU_AUTHOR_FFMPEG) return process.env.MOSHU_AUTHOR_FFMPEG
-  const packagedTool = join(homedir(), '.moshu', 'tools', 'ffmpeg.exe')
+  const packagedTool = join(MOSHU_HOME, 'tools', 'ffmpeg.exe')
   return process.platform === 'win32' && existsSync(packagedTool) ? packagedTool : 'ffmpeg'
 }
 

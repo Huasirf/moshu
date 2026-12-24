@@ -682,7 +682,7 @@ async function clearEditorTabs() {
 
 - `theme-store` 使用 `zustand/middleware/persist` 自动持久化到 `localStorage`
 - 项目数据通过 IPC 持久化到文件系统（`project:save`）
-- 模型配置通过 IPC 持久化到 `~/.vela/` 目录
+- 模型配置通过 IPC 持久化到 `F:\MoShu\legacy\vela/` 目录
 
 ---
 
@@ -766,7 +766,7 @@ const configPath = `${project.path}/01_novel_config.json`
 Prompt 模板定义在 `src/services/prompt-templates.ts`，支持三级覆盖：
 
 ```
-内置模板 → 全局自定义（~/.vela/prompts/） → 项目级覆盖（08_prompts/）
+内置模板 → 全局自定义（F:\MoShu\legacy\vela/prompts/） → 项目级覆盖（08_prompts/）
 ```
 
 ### 9.2 模板结构
@@ -830,7 +830,7 @@ const rendered = renderPrompt(template, {
 ```typescript
 import { saveCustomPrompt, deleteCustomPrompt } from '../services/prompt-templates'
 
-// 保存自定义覆盖（存到 ~/.vela/prompts/xxx.json）
+// 保存自定义覆盖（存到 F:\MoShu\legacy\vela/prompts/xxx.json）
 await saveCustomPrompt({
   key: 'core_seed',  // 同名覆盖内置
   name: '自定义故事前提',

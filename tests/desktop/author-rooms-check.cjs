@@ -1,4 +1,4 @@
-const { _electron: electron } = require('playwright')
+﻿const { _electron: electron } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -8,7 +8,7 @@ const path = require('node:path')
 const root = path.resolve(__dirname, '../..')
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'moshu-rooms-qa-'))
 const env = {
-  ...process.env, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local'),
+  ...process.env, MOSHU_ROOT: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local'),
 }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.VITE_DEV_SERVER_URL
@@ -69,7 +69,7 @@ async function boot() {
   page.setDefaultTimeout(15_000)
   page.on('pageerror', error => errors.push(error.message))
   await page.waitForFunction(() => window.moshuAPI)
-  assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, '.moshu'))
+  assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, 'config'))
   await page.evaluate(() => {
     localStorage.setItem('moshu-feature-tour-v1', 'seen')
     localStorage.setItem('moshu-locale', 'zh-CN')

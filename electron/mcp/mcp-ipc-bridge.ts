@@ -16,7 +16,7 @@ import { isSamePath } from '../path-guard'
  */
 export function registerMCPHandlers(): void {
   // 加载配置文件
-  // 只读取默认位置 ~/.moshu/mcp_config.json：配置里的 command 会被启动为子进程，
+  // 只读取默认位置 F:\MoShu\config/mcp_config.json：配置里的 command 会被启动为子进程，
   // 不能让渲染进程指定任意文件作为配置来源
   ipcMain.handle('mcp:load-config', async (_event, configPath?: string) => {
     try {

@@ -80,7 +80,7 @@ corepack pnpm@10 install --frozen-lockfile
 
 ### 2.2 干净安装与构建
 
-不要删除用户的 `~/.moshu` 或任何真实书库。只在专用克隆目录或当前工作区的构建目录中清理依赖。
+不要删除用户的 `F:\MoShu\config` 或任何真实书库。只在专用克隆目录或当前工作区的构建目录中清理依赖。
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -150,11 +150,12 @@ foreach ($check in @('desktop-check','agent-thread-check','inspector-desktop','s
 
 ### 2.5 启动打包版并保持配置隔离
 
-MoShu 的全局配置目录按 `os.homedir()` 计算为用户目录下的 `.moshu`。验收打包版前先在同一 PowerShell 窗口设置测试用户目录，不能从资源管理器直接双击后再尝试清理它的配置。
+MoShu 的全局配置目录固定在 MoShu 根目录下的 `config`（书库为 `books`），不再跟随 `os.homedir()`；设置环境变量 `MOSHU_ROOT` 可以整体切换到隔离的测试根目录。验收打包版前先在同一 PowerShell 窗口设置测试根目录，不能从资源管理器直接双击后再尝试清理它的配置。
 
 ```powershell
 $qaHome = Join-Path $env:TEMP ('moshu-author-packaged-qa-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $qaHome | Out-Null
+$env:MOSHU_ROOT = $qaHome
 $env:USERPROFILE = $qaHome
 $env:APPDATA = Join-Path $qaHome 'roaming'
 $env:LOCALAPPDATA = Join-Path $qaHome 'local'
@@ -162,9 +163,9 @@ $qaExe = (Resolve-Path '.\release\author-core-qa\win-unpacked\墨枢.exe').Path
 & $qaExe ("--user-data-dir=" + (Join-Path $qaHome 'browser'))
 ```
 
-关闭应用后检查 `$qaHome\.moshu`，确认生成的配置、人格会话和测试模型都在隔离目录。测试产物留在此次测试目录，供回看失败和确认回滚。
+关闭应用后检查 `$qaHome\config`，确认生成的配置、人格会话和测试模型都在隔离目录。测试产物留在此次测试目录，供回看失败和确认回滚。
 
-每个自动化实例显式传 `--user-data-dir` 到同一测试根下的 `browser` 目录，退出时关闭由本轮启动的 Electron 实例。并行验证时给构建输出和隔离 profile 加运行 ID。首条 IPC 查询 `config:get-moshu-home`，断言解析后等于当前测试根下的 `.moshu`，通过后再创建测试书或写模型配置。
+每个自动化实例显式传 `--user-data-dir` 到同一测试根下的 `browser` 目录，退出时关闭由本轮启动的 Electron 实例。并行验证时给构建输出和隔离 profile 加运行 ID。首条 IPC 查询 `config:get-moshu-home`，断言解析后等于当前测试根下的 `config`，通过后再创建测试书或写模型配置。
 
 ### 2.6 独立作者服务的临时部署
 

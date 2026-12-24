@@ -2,14 +2,14 @@
  * 旧版目录迁移（Vela → 墨枢 MoShu）
  *
  * 只做「复制不移动」：旧目录原样保留，迁移失败可立刻回退。
- * - 全局：~/.vela → ~/.moshu
+ * - 全局：{MoShu 根}/legacy/vela → {MoShu 根}/config
  * - 项目：{项目}/.vela → {项目}/.moshu，库文件 vela.db → moshu.db
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import os from 'node:os'
+import { MOSHU_HOME, MOSHU_ROOT } from './config-utils'
 
-export const LEGACY_VELA_HOME = path.join(os.homedir(), '.vela')
+export const LEGACY_VELA_HOME = path.join(MOSHU_ROOT, 'legacy', 'vela')
 export const LEGACY_PROJECT_DIR = '.vela'
 export const LEGACY_DB_NAME = 'vela.db'
 export const DB_NAME = 'moshu.db'
@@ -36,14 +36,14 @@ function copyDir(src: string, dest: string): void {
 }
 
 /**
- * 全局配置目录迁移：把 ~/.vela 中缺失的条目复制到 ~/.moshu。
+ * 全局配置目录迁移：把 legacy/vela 中缺失的条目复制到 config/。
  *
- * 不能只在「~/.moshu 不存在」时迁移：应用启动早期（或旧版代码）可能已经创建了
- * ~/.moshu/logs 这类空目录，此时整目录复制会被跳过，models.json 等配置就丢了。
+ * 不能只在「config/ 不存在」时迁移：应用启动早期（或旧版代码）可能已经创建了
+ * config/logs 这类空目录，此时整目录复制会被跳过，models.json 等配置就丢了。
  * 因此改为「逐项补齐」：目标已存在的条目一律不动，只复制缺失的。
  */
 export function migrateLegacyGlobalHome(): void {
-  const target = path.join(os.homedir(), '.moshu')
+  const target = MOSHU_HOME
   if (!fs.existsSync(LEGACY_VELA_HOME)) return
   try {
     fs.mkdirSync(target, { recursive: true })

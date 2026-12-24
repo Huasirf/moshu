@@ -1,4 +1,4 @@
-const { _electron: electron } = require('playwright')
+﻿const { _electron: electron } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -8,10 +8,10 @@ const { spawnSync } = require('node:child_process')
 
 const root = path.resolve(__dirname, '../..')
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'moshu-author-media-qa-'))
-const installed = path.join(os.homedir(), '.moshu', 'tools', 'ffmpeg.exe')
+const installed = path.join(process.env.MOSHU_ROOT || path.join(os.homedir(), 'MoShu'), 'config', 'tools', 'ffmpeg.exe')
 const ffmpeg = process.env.MOSHU_AUTHOR_FFMPEG || (fs.existsSync(installed) ? installed : 'ffmpeg')
 const env = {
-  ...process.env, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local'),
+  ...process.env, MOSHU_ROOT: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local'),
   MOSHU_AUTHOR_FFMPEG: ffmpeg, BOCHA_SEARCH_API_KEY: 'synthetic-search-key',
 }
 delete env.ELECTRON_RUN_AS_NODE
@@ -229,7 +229,7 @@ async function main() {
   page = await app.firstWindow()
   page.setDefaultTimeout(17_000)
   await page.waitForFunction(() => window.moshuAPI)
-  assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, '.moshu'))
+  assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, 'config'))
   await page.evaluate(() => {
     localStorage.setItem('moshu-feature-tour-v1', 'seen')
     localStorage.setItem('moshu-locale', 'zh-CN')

@@ -102,7 +102,7 @@ inclusion: always
 - `vitest.config.ts` 按 glob 收集 `src/**/__tests__/**/*.test.ts` 与 `electron/**/__tests__/**/*.test.ts`，新测试放对位置即自动纳入；`standalone.test.ts`（node:assert 脚本式）在 `exclude` 里。
 - **本机 SQLite 相关测试会失败**：`node_modules` 里的 better-sqlite3 是按 Electron ABI 编译的，用 Node 跑会报 `NODE_MODULE_VERSION` 不匹配——这是环境问题，不是代码问题。CI（`.github/workflows/ci.yml`）按 Node 安装依赖，可正常跑。本机要全量跑通，用 Electron 充当 Node：`cmd /v:on /c "cd /d E:\...\vela& set ELECTRON_RUN_AS_NODE=1& node_modules\electron\dist\electron.exe node_modules\vitest\vitest.mjs run > tmp\vitest.log 2>&1& echo VITEST_EXIT=!errorlevel!>> tmp\vitest.log"`（`set X=1&` 之间不要留空格，也不要写成 `set "X=1"`，否则破坏外层引号）。**该命令已封装**：`npm test` 跑全部、`npm run test:db` 只跑 `electron/__tests__`，实现见 `scripts/run-tests.mjs`；应用开着也能跑，无需关闭窗口。
 - **工作目录的盘符必须大写**（`cd /d E:\...`）：盘符小写（`e:\`）时，vitest 的**相对路径** `vi.mock('../xxx')` 会**静默失效**（加载的仍是真实模块），裸模块名（`vi.mock('electron')`）不受影响。
-- **测试不能碰真实的 `~/.vela`**：需要读写配置/记录文件的模块，把文件路径做成可注入参数（参考 `electron/mcp/mcp-approval.ts` 的 `createMcpApprover`），测试里传 `os.tmpdir()` 下的临时路径，不要依赖 mock `config-utils` 的 `VELA_HOME`。
+- **测试不能碰真实的 `F:\MoShu\legacy\vela`**：需要读写配置/记录文件的模块，把文件路径做成可注入参数（参考 `electron/mcp/mcp-approval.ts` 的 `createMcpApprover`），测试里传 `os.tmpdir()` 下的临时路径，不要依赖 mock `config-utils` 的 `VELA_HOME`。
 - CI 每次 push / PR 跑 `typecheck` + `lint`（`--max-warnings 0`）+ `test`，锁文件用 `--frozen-lockfile`：改依赖必须同时提交更新后的 `pnpm-lock.yaml`。
 - 测试就近放同级 `__tests__/`，命名 `*.test.ts`。语言包/JSON 这类可直接 `import x from '../locales/xx.json'` 做结构断言（参考 `src/i18n/__tests__/i18n.test.ts`）。
 - 纯函数（如 `src/services/workflows/json-repair.ts` 的容错解析）适合直接单测，不需要 DOM/Electron。
@@ -124,5 +124,5 @@ inclusion: always
 - 左侧工具栏实际挂载的是 **`LeftToolWindowBar.tsx`**（见 `App.tsx`）；`ActivityBar.tsx` 没有任何地方引用，入口别加在那里。项目级操作（新建 / 打开 / 导出 / 备份）在主页侧栏 `HomeSidebarPanel.tsx` 和欢迎页。
 - 新增侧栏视图：`layout-store` 的 `SidebarView` 联合类型 → `Sidebar.tsx`（标题 + 分支；自己管理滚动区的视图加进 `selfScrolling`）→ `LeftToolWindowBar.tsx` 按钮 → 三语 i18n（panels `sidebar.*`、layout `activityBar.*`）。
 - 打开某份章节稿子用 `SidebarShared` 的 `resolveDraftTab` / `openDraftTab`：定稿走 `vela://manuscript/{id}`，其余走 `vela://draft/{id}`（草稿编辑器），同一份稿子已用任一路径打开就复用。要在编辑器里定位并高亮某段文字，先 `requestEditorReveal`（`src/services/editor-reveal.ts`）再开 Tab；偏移按换行统一为 `\n` 后的正文计算。
-- 界面冒烟可以不开可见窗口：脚本里先把 `USERPROFILE` / `APPDATA` 指到临时目录并 `app.setPath('home' | 'appData' | 'userData', 临时目录)`，再 `import()` 真实的 `dist-electron/main.js`，在 `browser-window-created` 里把窗口移到屏幕外、透明、不可聚焦，然后用 `webContents.executeJavaScript` 经 `window.velaAPI` 建项目灌数据、点界面。这样不会碰真实的 `~/.vela`。
+- 界面冒烟可以不开可见窗口：脚本里先把 `USERPROFILE` / `APPDATA` 指到临时目录并 `app.setPath('home' | 'appData' | 'userData', 临时目录)`，再 `import()` 真实的 `dist-electron/main.js`，在 `browser-window-created` 里把窗口移到屏幕外、透明、不可聚焦，然后用 `webContents.executeJavaScript` 经 `window.velaAPI` 建项目灌数据、点界面。这样不会碰真实的 `F:\MoShu\legacy\vela`。
 - 屏幕外 / 隐藏的窗口里 **`requestAnimationFrame` 不触发**：Toast（`show()` 用 rAF 挂载）在冒烟里看不到属正常；业务逻辑不要用 rAF 延迟执行，否则窗口在后台时也会卡住（编辑器定位就是因此改成 `setTimeout(0)`）。

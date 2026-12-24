@@ -23,17 +23,24 @@ export default function NewProjectDialog({ open, onClose }: NewProjectDialogProp
   const [path, setPath] = useState('')
   const [creating, setCreating] = useState(false)
 
-  /** 对话框每次打开时重置名称 */
+  /** 对话框每次打开时重置名称，保存位置默认落在书库目录（{MoShu 根}/book） */
   useEffect(() => {
     if (!open) return
     let mounted = true
-    Promise.resolve().then(() => { if (mounted) setName('') })
+    Promise.resolve().then(async () => {
+      if (!mounted) return
+      setName('')
+      try {
+        const root = await ipc.invoke('project:default-books-root')
+        if (mounted && root) setPath(root)
+      } catch { /* 取不到默认目录时留空，用户可手动选择 */ }
+    })
     return () => { mounted = false }
   }, [open])
 
   /** 选择文件夹 */
   const handleSelectFolder = async () => {
-    const selected = await ipc.invoke('dialog:select-folder')
+    const selected = await ipc.invoke('dialog:select-folder', path.trim() || undefined)
     if (selected) setPath(selected)
   }
 

@@ -1,4 +1,4 @@
-// Build the renderer and main process before running, or pass a packaged executable as argv[2].
+﻿// Build the renderer and main process before running, or pass a packaged executable as argv[2].
 const { _electron: electron } = require('playwright')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -9,7 +9,7 @@ const assert = require('node:assert/strict')
 const root = path.resolve(__dirname, '../..')
 const executablePath = process.argv[2] && path.resolve(process.argv[2])
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'moshu-course-qa-'))
-const env = { ...process.env, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local') }
+const env = { ...process.env, MOSHU_ROOT: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local') }
 for (const key of ['ELECTRON_RUN_AS_NODE', 'VITE_DEV_SERVER_URL', 'BRAVE_SEARCH_API_KEY', 'BOCHA_SEARCH_API_KEY']) delete env[key]
 
 const longAnswer = Array.from({ length: 280 }, (_, i) => `第${i + 1}行，返程票折起后放进外套口袋。`).join('\n')
@@ -54,7 +54,7 @@ async function main() {
     page.setDefaultTimeout(12000)
     const api = (channel, ...args) => page.evaluate(([name, params]) => window.moshuAPI.invoke(name, ...params), [channel, args])
     await page.waitForFunction(() => window.moshuAPI)
-    assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, '.moshu'))
+    assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, 'config'))
     await page.evaluate(() => {
       localStorage.setItem('moshu-feature-tour-v1', 'seen')
       localStorage.setItem('moshu-locale', 'zh-CN')

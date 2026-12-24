@@ -17,7 +17,7 @@ import { registerImageController } from './controllers/image-controller'
  * (采用多控制器路由模式，解耦各个模块的庞大逻辑)
  */
 export function registerIPCHandlers() {
-  // 存量全局配置：~/.vela → ~/.moshu（复制不移动，必须在 ensureMoshuHome 之前）
+  // 存量全局配置：F:\MoShu\legacy\vela → F:\MoShu\config（复制不移动，必须在 ensureMoshuHome 之前）
   migrateLegacyGlobalHome()
   // 确保全局配置目录结构存在
   ensureMoshuHome()

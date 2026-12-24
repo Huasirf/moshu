@@ -57,6 +57,11 @@ ci-validate.sh
 
 # 本地小说项目数据（运行时用户创作内容，非源码，不入库）
 novels/
+# MoShu 根目录下的本地数据：书库、全局配置/Electron 用户数据、旧版迁移源与归档
+/books/
+/config/
+/legacy/
+/archive/
 
 # Local UI regression artifacts
 .test-output/

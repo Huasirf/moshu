@@ -1,6 +1,6 @@
 ﻿/**
  * 服务商预设配置 — 共享类型定义
- * 渲染进程与主进程共同使用，持久化在 ~/.moshu/provider-presets.json
+ * 渲染进程与主进程共同使用，持久化在 F:\MoShu\config/provider-presets.json
  */
 
 import i18n from '../i18n'

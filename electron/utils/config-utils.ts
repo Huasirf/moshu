@@ -1,15 +1,49 @@
 ﻿import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { GlobalConfig } from '../../src/shared/ipc-channels'
 
-export const MOSHU_HOME = path.join(os.homedir(), '.moshu')
+/**
+ * MoShu 根目录：书库（books/）、全局配置（config/）等本地数据都放在这个目录下。
+ * 优先使用环境变量 MOSHU_ROOT；否则从当前模块所在目录逐级向上查找带 package.json（name=moshu）的目录
+ * （开发时即源码仓库根，打包后在 release/... 下也能回溯到仓库根）；都找不到时退回用户目录下的 MoShu。
+ */
+function isMoshuRoot(dir: string): boolean {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+    if (pkg?.name !== 'moshu') return false
+  } catch { return false }
+  // 打包后的 resources/app 也有 package.json（name=moshu），但它不是数据根目录；
+  // 只有源码仓库根（开发目录，或打包产物所在的 F:\MoShu）同时带有这些标记。
+  return fs.existsSync(path.join(dir, '.git'))
+    || fs.existsSync(path.join(dir, 'electron-builder.json5'))
+    || fs.existsSync(path.join(dir, 'electron'))
+}
+
+function resolveMoshuRoot(): string {
+  const fromEnv = process.env.MOSHU_ROOT?.trim()
+  if (fromEnv) return path.resolve(fromEnv)
+  let dir = path.dirname(fileURLToPath(import.meta.url))
+  for (let i = 0; i < 8; i++) {
+    if (isMoshuRoot(dir)) return dir
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return path.join(os.homedir(), 'MoShu')
+}
+
+export const MOSHU_ROOT = resolveMoshuRoot()
+export const MOSHU_HOME = path.join(MOSHU_ROOT, 'config')
+export const BOOKS_ROOT = path.join(MOSHU_ROOT, 'books')
 
 export function ensureMoshuHome() {
   const dirs = [
     MOSHU_HOME,
     path.join(MOSHU_HOME, 'prompts'),
     path.join(MOSHU_HOME, 'logs'),
+    BOOKS_ROOT,
   ]
   for (const dir of dirs) {
     if (!fs.existsSync(dir)) {

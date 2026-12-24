@@ -18,7 +18,7 @@ describe('MCP 首次运行确认', () => {
   let approvalsPath: string
 
   beforeEach(() => {
-    // 审批记录写到临时目录，不碰真实的 ~/.moshu
+    // 审批记录写到临时目录，不碰真实的 F:\MoShu\config
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moshu-mcp-approval-'))
     approvalsPath = path.join(dir, 'mcp-approvals.json')
   })

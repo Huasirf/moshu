@@ -1,4 +1,4 @@
-const { _electron: electron } = require('playwright')
+﻿const { _electron: electron } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -8,7 +8,7 @@ const path = require('node:path')
 const root = path.resolve(__dirname, '../..')
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'moshu-life-qa-'))
 const env = {
-  ...process.env, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local'),
+  ...process.env, MOSHU_ROOT: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local'),
 }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.VITE_DEV_SERVER_URL
@@ -23,6 +23,7 @@ const readingResolution = '我原先以为她只想省一句提醒，后来发�
 const ownerReply = '这一处从补签写到互相核对，很适合保留。'
 const diaryText = '我今天总想着一句话说晚一点，会不会给别人留出开口的机会。'
 const reflectionText = '给人物一点迟疑，可能比替他说出选择更能解释他为何终于开口。'
+const proactiveText = '我在想，你今天有没有碰到一个适合写进故事的小细节？'
 const calls = []
 const errors = []
 let app
@@ -51,17 +52,22 @@ const server = http.createServer(async (request, response) => {
   const diary = system.includes('第一人称日记')
   const reflection = system.includes('围绕给定话题写下')
   const planning = system.startsWith('你是小说作者。仅根据本场目标')
-  if (!reading && !diary && !planning && !reflection) {
+  const choosing = system.startsWith('你在决定这个空闲回合做什么')
+  if (!reading && !diary && !planning && !reflection && !choosing) {
     response.writeHead(400, { 'Content-Type': 'application/json' }).end('{}')
     return
   }
-  calls.push({ model: input.model, kind: reading ? 'reading' : diary ? 'diary' : reflection ? 'reflection' : 'materials' })
+  calls.push({ model: input.model, kind: reading ? 'reading' : diary ? 'diary' : reflection ? 'reflection' : choosing ? 'choice' : 'materials' })
   const readingInput = reading ? JSON.parse(input.messages.at(-1).content) : null
+  const choices = choosing ? JSON.parse(input.messages.at(-1).content).choices : []
   const content = reading
     ? JSON.stringify(readingInput.text.includes(followupQuote)
       ? { notes: [], updates: [{ id: readingInput.earlier[0]?.id, resolution: readingResolution, quote: followupQuote }] }
       : { notes: [{ notice: readingNote, quote, question: '她只是想少说一句话吗？' }], updates: [] })
-    : diary ? diaryText : reflection ? reflectionText : JSON.stringify({ choices: [] })
+    : diary ? diaryText : reflection ? reflectionText
+      : choosing ? JSON.stringify(choices.includes('reading') ? { action: 'reading' }
+        : choices.includes('mail') ? { action: 'mail', text: proactiveText } : { action: 'rest' })
+        : JSON.stringify({ choices: [] })
   if (!input.stream) {
     response.writeHead(200, { 'Content-Type': 'application/json' })
       .end(JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] }))
@@ -85,7 +91,7 @@ async function boot() {
   page.setDefaultTimeout(15_000)
   page.on('pageerror', error => errors.push(error.message))
   await page.waitForFunction(() => window.moshuAPI)
-  assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, '.moshu'))
+  assert.equal(path.resolve(await api('config:get-moshu-home')), path.join(profile, 'config'))
   await page.evaluate(() => {
     localStorage.setItem('moshu-feature-tour-v1', 'seen')
     localStorage.setItem('moshu-locale', 'zh-CN')
@@ -190,8 +196,8 @@ async function run() {
   await page.getByRole('button', { name: '写作核心', exact: true }).click()
   await page.getByRole('button', { name: '人格作者', exact: true }).click()
   const home = page.locator('.author-life-home')
-  await home.getByRole('heading', { name: '大肥鱼的窝', exact: true }).waitFor()
-  assert.ok(await home.locator('img').evaluate(image => image.decode().then(() => image.naturalWidth > 0)))
+  await home.getByRole('heading', { name: '人格主页', exact: true }).waitFor()
+  assert.equal(await home.locator('img[src*="author-home"], a[href*="dsh-fish"]').count(), 0)
 
   await home.getByRole('button', { name: '她的日记', exact: true }).click()
   await page.getByRole('button', { name: '现在写一篇', exact: true }).click()
@@ -216,7 +222,7 @@ async function run() {
   const autonomy = await api('author-core:autonomy-get')
   const { revision: policyRevision, ...policy } = autonomy.policy
   await api('author-core:autonomy-update', { expectedRevision: policyRevision,
-    policy: { ...policy, readBooks: true, dailyTasks: 2, dailyReadingUnits: 2, dailyModelCalls: 3 } })
+    policy: { ...policy, readBooks: true, dailyTasks: 2, dailyReadingUnits: 2, dailyModelCalls: 6 } })
   const wake = await api('author-core:wake', { requestId: 'life-desktop-smoke' })
   assert.equal(wake.status, 'started')
   assert.deepEqual(await api('author-core:wake', { requestId: 'life-desktop-smoke' }), wake)
@@ -241,7 +247,7 @@ async function run() {
   )
   const letter = thread.events.find(event => event.activityId === followup.activityId)
   assert.equal(letter.evidence[0].sourceId, sourceId)
-  await page.locator('.author-hub-nav').getByRole('button', { name: '大肥鱼的窝', exact: true }).click()
+  await page.locator('.author-hub-nav').getByRole('button', { name: '人格主页', exact: true }).click()
   await page.locator('.author-studio-subnav').getByRole('button', { name: '信箱', exact: true }).click()
   const inbox = page.getByRole('region', { name: '信箱', exact: true })
   await inbox.getByRole('button', { name: '全部', exact: true }).click()
@@ -263,7 +269,7 @@ async function run() {
   await wakeForm.getByLabel(/^叫醒后做什么/).selectOption('reflection')
   await wakeForm.getByRole('button', { name: '保存设置', exact: true }).click()
   await until(() => api('author-core:wake-prefs-get'), value => value.settings.manualMode === 'reflection')
-  await page.locator('.author-hub-nav').getByRole('button', { name: '大肥鱼的窝', exact: true }).click()
+  await page.locator('.author-hub-nav').getByRole('button', { name: '人格主页', exact: true }).click()
   await home.getByRole('button', { name: '现在叫醒', exact: true }).click()
   await until(() => api('author-core:wake-prefs-get'), value => value.recent.some(item =>
     !item.requestId.startsWith('life-desktop-') && item.status === 'completed'))
@@ -274,6 +280,15 @@ async function run() {
     item.requestId !== 'life-desktop-followup')
   assert.equal(recentWake.status, 'completed')
   assert.equal((await api('author-core:main-thread-page', { limit: 20 })).events.some(event => event.activityId === recentWake.activityId), false)
+  const lastPolicy = (await api('author-core:autonomy-get')).policy
+  await api('author-core:autonomy-update', { expectedRevision: lastPolicy.revision, policy: { ...activityPolicy, dailyTasks: 4, dailyModelCalls: 6 } })
+  const wakeSettings = (await api('author-core:wake-prefs-get')).settings
+  await api('author-core:wake-prefs-update', { ...wakeSettings, manualMode: 'available' })
+  const proactive = await api('author-core:wake', { requestId: 'life-desktop-proactive' })
+  assert.equal(proactive.status, 'started')
+  const received = await until(() => api('author-core:main-thread-page', { limit: 20 }), value =>
+    value.events.some(event => event.activityId === proactive.activityId && event.text === proactiveText))
+  assert.equal(received.events.filter(event => event.activityId === proactive.activityId).length, 1)
   await checkWriting()
 
   await app.close()

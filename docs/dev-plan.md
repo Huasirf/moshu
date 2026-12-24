@@ -41,7 +41,7 @@
 3. **LLM 单一收口**：所有模型调用只能走 `BaseWorkflowCommand` / `standalone-llm.ts`（重试、模型链、取消、记账都在那里）；禁止在组件、tool、store 里直接发请求。
 4. **分层不倒退**：L0 组件 → L1 store → L2 service → L3 electron；禁止 L2 反向 import L1，主进程不写业务编排。
 5. **i18n 三语同步**：新增文案必须同时在 `zh-CN/en/ru` 三份 JSON 里出现，否则 `i18n.test.ts` 会失败。
-6. **品牌层已改、数据层不改**：应用名已是「墨枢 MoShu」（`package.json name=moshu`、`appId=com.moshu.ide`、`productName=墨枢`、窗口与 i18n 标题）。`~/.vela`、项目内 `.vela/`、`vela://`、`velaAPI` 一律保留，保证旧项目与已配置的模型 Key 可直接用。
+6. **品牌层已改、数据层不改**：应用名已是「墨枢 MoShu」（`package.json name=moshu`、`appId=com.moshu.ide`、`productName=墨枢`、窗口与 i18n 标题）。`F:\MoShu\legacy\vela`、项目内 `.vela/`、`vela://`、`velaAPI` 一律保留，保证旧项目与已配置的模型 Key 可直接用。
 
 ---
 
@@ -147,8 +147,8 @@ P0 基线归位 ──► P1 数据层（资产库/现状/流水线表） ──
 
 | 验证项 | 结果 |
 |---|---|
-| 配置目录 | `electron/utils/config-utils.ts` 的 `VELA_HOME` 固定为 `~/.vela`，与 `app.getPath('userData')`、应用名无关；改名后仍读取原目录 |
-| 文件与字段 | `~/.vela/models.json`、`config.json` 的 `ModelProfile` / `defaultModelId` / `embeddingModelId` 结构未变；旧字段（如 `purposes`）原样保留 |
+| 配置目录 | `electron/utils/config-utils.ts` 的 `VELA_HOME` 固定为 `F:\MoShu\legacy\vela`，与 `app.getPath('userData')`、应用名无关；改名后仍读取原目录 |
+| 文件与字段 | `F:\MoShu\legacy\vela/models.json`、`config.json` 的 `ModelProfile` / `defaultModelId` / `embeddingModelId` 结构未变；旧字段（如 `purposes`）原样保留 |
 | 现有配置 | 已读取到 3 条：DeepSeek、Gemini（中转）、Ollama；默认模型与嵌入模型均指向有效项 |
 | 密钥形态 | 两条在线 Key 为明文 `apiKey`（无 `apiKeyEnc`），无需 safeStorage 解密；首次读取会按上游逻辑迁移为密文并保留 `.bak` |
 | 连通性 | 实际请求 `GET /models`：DeepSeek 返回 `deepseek-flash / deepseek-v4-pro`；Gemini 中转返回模型列表，均 HTTP 200 |

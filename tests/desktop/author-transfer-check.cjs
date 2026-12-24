@@ -1,4 +1,4 @@
-const assert = require('node:assert/strict')
+﻿const assert = require('node:assert/strict')
 const { mkdtemp, readFile, readdir, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const path = require('node:path')
@@ -8,7 +8,7 @@ async function run() {
   const profile = await mkdtemp(path.join(tmpdir(), 'moshu-author-transfer-qa-'))
   const root = path.resolve(__dirname, '../..')
   const executablePath = process.argv[2] || process.env.MOSHU_QA_PACKAGED
-  const env = { ...process.env, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local') }
+  const env = { ...process.env, MOSHU_ROOT: profile, USERPROFILE: profile, APPDATA: path.join(profile, 'roaming'), LOCALAPPDATA: path.join(profile, 'local') }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.VITE_DEV_SERVER_URL
   let app
@@ -23,7 +23,7 @@ async function run() {
     page.setDefaultTimeout(15000)
     page.on('pageerror', err => errors.push(err.message))
     await page.waitForFunction(() => window.moshuAPI)
-    assert.equal(await api('config:get-moshu-home'), path.join(profile, '.moshu'))
+    assert.equal(await api('config:get-moshu-home'), path.join(profile, 'config'))
   }
 
   try {

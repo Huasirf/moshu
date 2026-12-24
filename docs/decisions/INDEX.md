@@ -16,4 +16,4 @@
 | DR-09 | 点击大纲章节是否需要精确定位到该章 | P5 | 已实现（P8-1） | `editor-store` 增加 `focusChapter`，`ChapterCardEditor` 选中对应章 |
 | DR-10 | UI 改版：主题策略与首页布局 | UI-1 | 已定稿 | dark 重做纯黑（#0A0A0B 系）并设默认，保留 galaxy/paper/light；AI/底部面板默认收起，任务 0→N 时自动打开底部任务页；布局经 zustand persist 持久化 |
 | DR-11 | UI 改版：视觉风格 | UI-1 | 已定稿 | 对标 Trae/Codex：冷蓝单色强调（#4A9EFF），删除渐变/发光/玻璃拟态/缩放位移动效，按钮扁平化（hover 仅 brightness 变化） |
-| DR-12 | 去 Vela 化范围 | UI-1 | 已定稿 | 用户可见品牌全部改墨枢/MoShu（标题栏、状态栏、AI 欢迎页、三语 i18n、Storybook）；删除打赏入口、About 区与 public/buyme；~/.vela、vela://、window.velaAPI、localStorage vela-* 等契约保留不动 |
+| DR-12 | 去 Vela 化范围 | UI-1 | 已定稿 | 用户可见品牌全部改墨枢/MoShu（标题栏、状态栏、AI 欢迎页、三语 i18n、Storybook）；删除打赏入口、About 区与 public/buyme；F:\MoShu\legacy\vela、vela://、window.velaAPI、localStorage vela-* 等契约保留不动 |

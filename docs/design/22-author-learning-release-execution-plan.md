@@ -77,7 +77,7 @@ P1 和 P2 是正式人格库切换的前置步骤。P3 和 P4 已在隔离档案
 
 记录工作树提交、打包资源哈希、脚本哈希、题面版本、基线快照摘要、培养后快照摘要、作者库来源哈希和模型元数据摘要。配置文件只保留模型 ID、版本和摘要，不复制密钥到 run 目录。
 
-桌面回归的 `MOSHU_QA_PACKAGED` 指向 `release/persona-learning-final-20261127/win-unpacked/墨枢.exe`。42 稿及评分使用此前同轮的 `release/persona-learning-20261127/win-unpacked/墨枢.exe`，最终包补上了新版学习计划的调度与回归修复。应用使用 `%USERPROFILE%\.moshu` 下的正式用户数据，回归脚本为此单独指定隔离用户目录。
+桌面回归的 `MOSHU_QA_PACKAGED` 指向 `release/persona-learning-final-20261127/win-unpacked/墨枢.exe`。42 稿及评分使用此前同轮的 `release/persona-learning-20261127/win-unpacked/墨枢.exe`，最终包补上了新版学习计划的调度与回归修复。应用使用 `F:\MoShu\config` 下的正式用户数据，回归脚本为此单独指定隔离用户目录。
 
 ### 3.2 备份和临时配置
 
@@ -141,7 +141,7 @@ P1 的测试使用临时目录和合成项目，禁止直接打开或更新用�
 
 ## 5. P2 正式隔离迁移演练
 
-本轮已完成正式作者库的切换与学习批次提交。旧库仍位于活动周期的 `archive/author-core.sqlite`，切换前一致性备份位于 `%USERPROFILE%\\.moshu\\author-cycle-backups\\author-core-before-learning-reset-20261127.sqlite`。后续修改候选记忆或书稿绑定仍按下文的批次和备份边界执行。
+本轮已完成正式作者库的切换与学习批次提交。旧库仍位于活动周期的 `archive/author-core.sqlite`，切换前一致性备份位于 `F:\MoShu\config\\author-cycle-backups\\author-core-before-learning-reset-20261127.sqlite`。后续修改候选记忆或书稿绑定仍按下文的批次和备份边界执行。
 
 ### 5.1 迁移输入
 
