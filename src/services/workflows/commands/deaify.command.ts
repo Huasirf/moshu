@@ -1,6 +1,5 @@
 ﻿import { BaseWorkflowCommand, CommandExecuteParams } from './base-command'
 import { useProjectStore } from '../../../stores/project-store'
-import { authorWriter, openConfiguredProse, writePersonaProse, type ActiveAuthor } from '../../author-core-client'
 import { getPromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
 import { ipc } from '../../ipc-client'
@@ -21,7 +20,6 @@ const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'co
  */
 
 export interface DeaifyParams {
-  author?: ActiveAuthor | null
   draftPath: string
   draftContent: string
   chapterNumber: number
@@ -34,7 +32,6 @@ export interface DeaifyParams {
 }
 
 export class DeaifyCommand extends BaseWorkflowCommand<string> {
-  lastWriter?: ReturnType<typeof authorWriter>
   /** 最近一次执行生成的修订稿 id（供批量管线合并） */
   lastRevisionId?: number
   /** 最近一次执行生成的清洗后正文 */
@@ -78,13 +75,7 @@ export class DeaifyCommand extends BaseWorkflowCommand<string> {
       .withIntensity(intensity)
       .withRuleFindings(ruleHint)
 
-    const author = this.params.author === undefined ? await openConfiguredProse(project.novelConfig.authorCore, project.path) : this.params.author
-    this.lastWriter = author ? authorWriter(author) : undefined
-    const response = author
-      ? await writePersonaProse(author, builder.build(), builder.getSystemRole(), undefined, context, undefined, undefined,
-        { chapterNumber: this.params.chapterNumber, stage: 'revision' })
-      : await this.callLLMWithBuilder(builder, callbacks, undefined, context, this.params.modelId)
-    if (author) callbacks.appendText(response)
+    const response = await this.callLLMWithBuilder(builder, callbacks, undefined, context, this.params.modelId)
     const cleaned = this.stripThinkingTags(response)
     if (!cleaned) {
       callbacks.log('⚠️ 去AI味未产出有效内容')

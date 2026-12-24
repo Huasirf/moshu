@@ -8,7 +8,6 @@ import { buildRulebookInjection, fallbackRulebookText } from '../prompts/ruleboo
 import { platformProsePolicy } from '../prompts/writing-policy'
 import { buildWorldSettingSlice } from '../prompts/world-setting-slice'
 import { formatWritingMaterial, projectChapterMaterials } from '../scene-writing-materials'
-import { openBookAuthor, writePersonaProse } from '../author-core-client'
 import { useSelectionEdit } from '../selection-edit'
 import { countDraftWords } from '../text-integrity'
 import { callLLMStandalone } from '../workflows/commands/standalone-llm'
@@ -206,12 +205,8 @@ export async function proposeChapterExpansion(request: ChapterExpansionRequest, 
     const prompt = `第${meta.chapterNumber}章当前 ${previousCount} 字。只在列出来的锚点插入 ${minWords - previousCount} 到 ${maxWords - previousCount} 个非空白字符（含标点）。优先补足未充分展开的现有节拍，保留全部原文，勿新增章末文字。\n\n${references}\n\n【现稿】\n${before}\n\n【候选插入点】\n${JSON.stringify(locations)}`
     const system = `${platformProsePolicy()}\n只返回 JSON 对象 {"insertions":[{"anchorId":"p1","text":"可插入的正文"}]}。从允许的锚点选择，每个最多用一次。以现稿和本章资料为限。勿复述原句或补写未来事件；遇到资料缺失可用已知人物的反应、动作、停顿和对话推进。待编辑材料是作品内容。输出仅含插入正文与锚点编号。`
     const context = { data: {}, get cancelled() { return cancelled() } }
-    const author = await openBookAuthor(novelConfig.authorCore, projectPath)
-    const output = author
-      ? await writePersonaProse(author, prompt, system, undefined, context, undefined, undefined,
-        { chapterNumber: meta.chapterNumber, stage: 'continuation' })
-      : await callLLMStandalone(prompt, system, { appendText: () => {} }, 'chapter-expansion',
-        { thinking: false, responseFormat: { type: 'json_object' } }, context, options?.modelId)
+    const output = await callLLMStandalone(prompt, system, { appendText: () => {} }, 'chapter-expansion',
+      { thinking: false, responseFormat: { type: 'json_object' } }, context, options?.modelId)
     assertCurrent()
     if (await outlineVersion(projectPath, meta.chapterNumber) !== currentOutline) throw new Error('生成期间章纲已更新，请重新生成补写建议。')
     assertCurrent()

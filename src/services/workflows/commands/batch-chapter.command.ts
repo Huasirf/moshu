@@ -32,9 +32,6 @@ import { recordBatchResult } from '../batch-report'
  */
 
 export interface BatchOptions {
-  author?: import('../../author-core-client').ActiveAuthor | null
-  authorOverride?: ChapterInfo['authorOverride']
-  authorUseExperience?: boolean
   /** 是否插入自动审校闭环（质量门） */
   autoReview: boolean
   /** 审校闭环最多轮数（含终审；实际修复次数 = 轮数 - 1） */
@@ -197,7 +194,6 @@ export class BatchChapterCommand extends BaseWorkflowCommand<string> {
         gate: this.opts.reviewGate,
         reviewFocus: this.opts.reviewFocus,
         reviewModelId: this.opts.models?.review,
-        author: this.opts.author?.execution ? this.opts.author : this.opts.author === undefined ? undefined : null,
         silent: true,
       })
       await loop.execute(execParams)
@@ -259,7 +255,6 @@ export class BatchChapterCommand extends BaseWorkflowCommand<string> {
           intensity: this.opts.deaifyIntensity,
           silent: true,
           modelId: this.opts.models?.deaify,
-          author: this.opts.author?.execution ? this.opts.author : this.opts.author === undefined ? undefined : null,
         })
         await deaify.execute(execParams)
         const cleaned = deaify.lastRefinedContent
@@ -377,9 +372,7 @@ export class BatchChapterCommand extends BaseWorkflowCommand<string> {
     for (let attempt = 1; attempt <= 2; attempt++) {
       throwIfCancelled(context)
       const { GenerateDraftCommand } = await import('./generate-draft.command')
-      await new GenerateDraftCommand({
-        ...chapterInfo, authorOverride: this.opts.authorOverride, authorUseExperience: this.opts.authorUseExperience,
-      }, this.opts.models?.write, true, undefined, this.opts.author).execute(execParams)
+      await new GenerateDraftCommand(chapterInfo, this.opts.models?.write, true).execute(execParams)
       const draftPath = context.data.draftPath as string | undefined
       const draftContent = context.data.draftContent as string | undefined
       if (!draftPath || !draftContent) throw new Error(`第${n}章写稿未产出有效草稿`)

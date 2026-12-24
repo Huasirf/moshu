@@ -10,7 +10,6 @@ import { callLLMStandalone } from './workflows/commands/standalone-llm'
 import { ipc } from './ipc-client'
 import { parseDraftIdFromPath } from './editor-persistence'
 import { projectChapterMaterials } from './scene-writing-materials'
-import { openBookAuthor, writePersonaProse } from './author-core-client'
 
 export type EditOperation = 'replace' | 'before' | 'after'
 interface SourceOption { label: string; text: string }
@@ -146,10 +145,7 @@ export async function generateSelectionEdit(modelId?: string) {
     const prompt = [scope, '本次要求：' + active.instruction, reference ? '作者选择的本书参考：\n' + reference.text : '',
       '仅供衔接的上文：\n' + before, '选段（空选段表示光标）：\n' + active.original,
       '仅供衔接的下文：\n' + after].join('\n\n')
-    const author = active.prose && active.projectPath ? await openBookAuthor(config?.authorCore, active.projectPath) : null
-    const result = author
-      ? await writePersonaProse(author, prompt, system, undefined, context)
-      : await callLLMStandalone(prompt, system, { appendText: () => {} }, 'selection-edit', undefined, context, modelId)
+    const result = await callLLMStandalone(prompt, system, { appendText: () => {} }, 'selection-edit', undefined, context, modelId)
     if (current()?.run !== context || context.cancelled) return
     if (!result.trim()) throw new Error(i18n.t('codeMirrorEditor.generateFailed', { ns: 'editors' }))
     patchTask({ result, phase: 'ready', run: undefined })

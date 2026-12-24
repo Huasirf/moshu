@@ -4,7 +4,6 @@ import { getPromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
 import { loadBookStyle } from '../../prompts/book-style'
 import { ipc } from '../../ipc-client'
-import { openConfiguredProse, writePersonaProse } from '../../author-core-client'
 import i18n from '../../../i18n'
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, { ns: 'commands', ...opts })
@@ -96,12 +95,7 @@ export class RefineDraftCommand extends BaseWorkflowCommand<string> {
     }
 
     // 传入 context：用户取消时能中断正在进行的流
-    const author = await openConfiguredProse(project.novelConfig.authorCore, project.path)
-    const refined = author
-      ? await writePersonaProse(author, promptBuilder.build(), promptBuilder.getSystemRole(), undefined, context, undefined, undefined,
-        { chapterNumber: this.params.chapterNumber, stage: 'revision' })
-      : await this.callLLMWithBuilder(promptBuilder, callbacks, undefined, context)
-    if (author) callbacks.appendText(refined)
+    const refined = await this.callLLMWithBuilder(promptBuilder, callbacks, undefined, context)
     const cleanRefined = this.stripThinkingTags(refined)
 
     // ==========================================

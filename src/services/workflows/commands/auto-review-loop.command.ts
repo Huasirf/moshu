@@ -4,8 +4,6 @@ import { RefineFromReviewCommand } from './refine-from-review.command'
 import { WorkflowCancelledError } from '../workflow-errors'
 import { blockingCount, normalizeReviewResult, type ReviewResult } from '../review-result'
 import { ipc } from '../../ipc-client'
-import { openConfiguredProse, type ActiveAuthor } from '../../author-core-client'
-import { useProjectStore } from '../../../stores/project-store'
 
 /**
  * 自动审校 → 重写 闭环（设计文档 #1）
@@ -24,7 +22,6 @@ export type { ReviewItem, ReviewResult } from '../review-result'
 export { blockingCount, normalizeSeverity, normalizeReviewResult } from '../review-result'
 
 export interface AutoReviewLoopParams {
-  author?: ActiveAuthor | null
   chapterNumber: number
   chapterTitle?: string
   draftPath: string
@@ -100,10 +97,6 @@ export class AutoReviewLoopCommand extends BaseWorkflowCommand<string> {
 
   async execute(execParams: CommandExecuteParams): Promise<string> {
     const { callbacks, context } = execParams
-    const project = useProjectStore.getState().currentProject
-    const author = this.params.author === undefined
-      ? project && await openConfiguredProse(project.novelConfig?.authorCore, project.path)
-      : this.params.author
     const maxRounds = Math.max(1, this.params.maxRounds ?? 3)
     const gate = this.params.gate ?? 'error'
 
@@ -173,7 +166,6 @@ export class AutoReviewLoopCommand extends BaseWorkflowCommand<string> {
         // 传归一化后的报告：字段名 / 严重级别已统一，修复提示词看到的就是闭环据以判定的那份
         reviewReport: JSON.stringify(review),
         chapterNumber: this.params.chapterNumber,
-        author: author ?? null,
         silent: true,
         modelId: this.params.reviewModelId,
       })
@@ -192,7 +184,6 @@ export class AutoReviewLoopCommand extends BaseWorkflowCommand<string> {
         chapterNumber: this.params.chapterNumber,
         version: nextVersion,
         source: 'rewrite',
-        ...(refineCmd.lastWriter ? { writer: refineCmd.lastWriter } : {}),
         content: refinedContent,
         wordCount: refinedContent.length,
       })

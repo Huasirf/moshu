@@ -87,9 +87,6 @@ function SettingsView({ path, refresh, onRefresh, onManage }: { path: string; re
   return <>
     <ReadActions onRefresh={onRefresh} onManage={onManage} manageLabel={t('bookSettings')} />
     {fields.filter(([, value]) => value?.trim()).map(([label, value]) => <Section key={label} title={label}><p>{value}</p></Section>)}
-    <Section title={t('writingWorkspace.author', { ns: 'sidebar' })}>
-      <p>{core.authorCore?.mode === 'persona' ? core.authorCore.snapshot?.model ?? t('writingWorkspace.internal', { ns: 'sidebar' }) : t('writingWorkspace.standard', { ns: 'sidebar' })}</p>
-    </Section>
   </>
 }
 

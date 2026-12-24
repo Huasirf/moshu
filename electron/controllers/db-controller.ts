@@ -9,8 +9,6 @@ import { indexStory, readStoryDocument, applyStoryRevision, listStoryRevisions, 
 import type { StoryReadRequest, StoryRevisionRequest } from '../../src/shared/story-revision'
 import { MOSHU_HOME } from '../utils/config-utils'
 import { inspectorBookFields, inspectorBookTextLimit } from '../../src/shared/inspector-book-text'
-import { authorStudio } from '../services/author-studio-service'
-import { outlineDigest } from '../services/author-scene-planning'
 
 // 导入所有 Repository
 import { ProjectCoreRepository, ProjectCoreData } from '../repositories/project-core-repository'
@@ -419,36 +417,14 @@ export function registerDatabaseController() {
     return DraftRepository.candidateState(chapterNumber)
   })
 
-  ipcMain.handle('db:draft-create', async (event, params: DraftCreateInput, projectPath?: string) => {
+  ipcMain.handle('db:draft-create', async (_event, params: DraftCreateInput, projectPath?: string) => {
     try {
       // 调用方带项目路径时，先校验当前打开的库仍是同一本书，再在同一个同步区落库，
       // 避免切书过程中把草稿写到另一本书里。
       if (params.unwrittenOutline !== undefined || projectPath !== undefined) requireProjectDatabase(projectPath ?? '')
-      if (params.writer?.experienceRun) throw new Error('AUTHOR_EXPERIENCE_UNVERIFIED_RECEIPT')
-      if (params.experienceRunId !== undefined) {
-        if (!projectPath || params.writer?.mode !== 'persona' || !params.writer.snapshotId || params.source !== 'write') {
-          throw new Error('AUTHOR_EXPERIENCE_INVALID_RUN')
-        }
-        const previous = DraftRepository.listByChapter(params.chapterNumber).find(draft =>
-          draft.writer?.snapshotId === params.writer?.snapshotId && draft.writer?.experienceRun?.runId === params.experienceRunId)
-        if (previous) {
-          if (DraftRepository.getFull(previous.id)?.content !== params.content) throw new Error('AUTHOR_EXPERIENCE_REPLAY_CONFLICT')
-          return { success: true, id: previous.id, version: previous.version }
-        }
-        const currentAuthor = ProjectCoreRepository.get()?.authorCore
-        if (!authorStudio.bookSnapshotMatches(currentAuthor, params.writer.snapshotId)) {
-          throw new Error('AUTHOR_BOOK_SNAPSHOT_MISMATCH')
-        }
-        const receipt = authorStudio.planning().receipt(params.experienceRunId, {
-          sender: event.sender.id, path: projectPath, chapterNumber: params.chapterNumber, snapshotId: params.writer.snapshotId,
-          outlineDigest: outlineDigest(BlueprintRepository.getByChapter(params.chapterNumber)),
-        })
-        params = { ...params, writer: { ...params.writer, experienceRun: receipt } }
-      }
       const created = DraftRepository.createWithVersion(params, {
         allocateVersion: projectPath !== undefined, markDrafted: projectPath !== undefined && params.source === 'write',
       })
-      if (params.experienceRunId) authorStudio.planning().release(params.experienceRunId)
       return { success: true, id: created.id, version: created.version }
     } catch (err) {
       return { success: false, error: String(err) }

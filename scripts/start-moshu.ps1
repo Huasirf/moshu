@@ -59,7 +59,7 @@ if ($Dev) {
   }
 } else {
   if (-not $PackagedExecutable) {
-    $PackagedExecutable = Join-Path $ProjectRoot 'release\persona-learning-migration-final-20261127\win-unpacked\墨枢.exe'
+    $PackagedExecutable = Join-Path $ProjectRoot 'release\0.3.0\win-unpacked\墨枢.exe'
   }
   if (-not (Test-Path -LiteralPath $PackagedExecutable -PathType Leaf)) {
     Fail "MoShu executable not found: $PackagedExecutable"

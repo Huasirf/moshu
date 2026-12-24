@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, BookOpen, BrainCircuit, ChevronDown, ChevronRight, CirclePlus, Clock3,
   Folder, FolderCog, FolderOpen, GitPullRequest, Globe2, LibraryBig,
-  ListTree, LoaderCircle, MessageSquarePlus, NotebookTabs, Search, Settings2, UsersRound,
+  ListTree, LoaderCircle, MessageSquarePlus, Search, Settings2, UsersRound,
   X, type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -27,9 +27,8 @@ interface SidebarProps {
   onOpenPending: () => void
   onOpenDocument: () => void
   onOpenWritingCore?: () => void
-  onOpenAuthorStudio: () => void
   onOpenBookReference: (tab: ReferenceTab) => void
-  corePage: 'standard' | 'author' | null
+  corePage: 'standard' | null
   onClose?: () => void
   showingThread?: boolean
 }
@@ -335,7 +334,7 @@ type Book = { name: string; path: string; coverColor?: string; lastOpenedAt: str
 
 const sidebarTools: SidebarView[] = ['search', 'assets', 'outline', 'characters', 'knowledge', 'status', 'foreshadowing', 'timeline']
 
-export default function BooksAndThreadsSidebar({ onOpenThread, onOpenPending, onOpenDocument, onOpenWritingCore, onOpenAuthorStudio, onOpenBookReference, corePage, onClose, showingThread }: SidebarProps) {
+export default function BooksAndThreadsSidebar({ onOpenThread, onOpenPending, onOpenDocument, onOpenWritingCore, onOpenBookReference, corePage, onClose, showingThread }: SidebarProps) {
   const { t } = useTranslation('sidebar')
   const { registry, recentProjects, projectPath, projectName, loading } = useProjectStore(useShallow(s => ({
     registry: s.registry, recentProjects: s.recentProjects, projectPath: s.currentProject?.path,
@@ -406,8 +405,6 @@ export default function BooksAndThreadsSidebar({ onOpenThread, onOpenPending, on
       <NavRow icon={GitPullRequest} label={t('pending')} tour="revision-history" disabled={!projectPath || loading} onClick={() => { onOpenPending(); onClose?.() }} />
       <NavRow icon={BrainCircuit} label={t('writingCore')} current={corePage === 'standard'}
         disabled={!onOpenWritingCore && (!projectPath || loading)} onClick={openWritingCore} />
-      <NavRow icon={NotebookTabs} label={t('writingWorkspace.author')} current={corePage === 'author'}
-        onClick={() => { onClose?.(); onOpenAuthorStudio() }} />
     </div>
 
     {altView ? <div className="booknav-tool-view">

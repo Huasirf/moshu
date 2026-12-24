@@ -13,7 +13,6 @@ import { Textarea } from '../ui/Textarea'
 import { NativeSelect } from '../ui/NativeSelect'
 import GenerateConfigDialog from '../dialogs/GenerateConfigDialog'
 import RuleItemsEditor from './RuleItemsEditor'
-import AuthorCoreSettings from './AuthorCoreSettings'
 import PromptSettings from '../settings/PromptSettings'
 import PlatformPolicyPromotion from './PlatformPolicyPromotion'
 
@@ -273,7 +272,6 @@ export default function NovelConfigEditor() {
 
         {/* 配置表单 */}
         <div className="space-y-5">
-          <AuthorCoreSettings key={currentProject?.path} value={config.authorCore} onChange={value => update('authorCore', value)} />
           {/* 基本信息 */}
           <Section title={t('novelConfig.basicInfo')} t={t}>
             <div className="grid grid-cols-3 gap-4">

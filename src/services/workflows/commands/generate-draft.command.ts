@@ -16,8 +16,6 @@ import {
   runConsistencyGate,
 } from '../../narrative-consistency'
 import { isWorkflowCancelled, throwIfCancelled } from '../workflow-errors'
-import { authorProseModel, authorWriter, AuthorCoreError, openBookAuthor, preparePersonaExperience, supportsExperience, writePersonaProse, type ActiveAuthor } from '../../author-core-client'
-import type { ExperienceProjection } from '../../../shared/author-experience'
 import type { BlueprintData } from '../../../../electron/repositories/blueprint-repository'
 import { renderScenePlan, splitScenesForPipeline } from '../../blueprint-scenes'
 import { formatWritingMaterial, projectChapterMaterials } from '../../scene-writing-materials'
@@ -27,62 +25,21 @@ import { loadBookStyle } from '../../prompts/book-style'
 import { platformProsePolicy } from '../../prompts/writing-policy'
 import { buildWorldSettingSlice } from '../../prompts/world-setting-slice'
 import { runNumericRuleGate } from '../../review/rule-compliance'
-import { projectExperienceScenes } from '../author-experience-planning'
 import i18n from '../../../i18n'
 
 export class GenerateDraftCommand extends BaseWorkflowCommand {
-  private bookAuthor: ActiveAuthor | null = null
-  private readonly usedReferences = new Set<string>()
-  private readonly usedBookMemories = new Map<string, { id: string; revision: number }>()
-  private experienceRunId?: string
-  private experienceSceneIds: string[] = []
-
-  protected override async callLLM(...args: [
-    ...Parameters<BaseWorkflowCommand['callLLM']>,
-    projection?: Pick<ExperienceProjection, 'sceneIds' | 'stage'>,
-  ]): Promise<string> {
-    const [prompt, system, callbacks, options, context, primaryModelId, projection] = args
-    if (!this.bookAuthor) return super.callLLM(prompt, system, callbacks, options, context, primaryModelId)
-    callbacks.setProgress(10)
-    const prose = this.stripThinkingTags(await writePersonaProse(this.bookAuthor, prompt, system, options?.maxTokens, context, {
-      ids: this.chapterInfo.authorReferenceIds,
-      record: result => {
-        for (const id of result.referenceIds ?? []) this.usedReferences.add(id)
-        for (const memory of result.bookMemoryVersions ?? []) this.usedBookMemories.set(memory.id + ':' + memory.revision, memory)
-        if (result.sent) {
-          const { stage, materials, referenceIds, viaChoice } = result.sent
-          const step = stage === 'prose' ? '正文' : stage === 'continuation' ? '续写' : '压缩'
-          callbacks.log(`  ${step}请求已投送：本书素材 ${materials?.length ?? 0} 项，外部参考 ${referenceIds?.length ?? 0} 项，阅历构思 ${viaChoice.length} 项`)
-        }
-      },
-    }, this.experienceRunId && projection ? { runId: this.experienceRunId, ...projection } : undefined,
-    { chapterNumber: this.chapterInfo.chapterNumber, stage: projection?.stage ?? 'prose' }))
-    if (!prose) throw new AuthorCoreError('未返回正文。')
-    callbacks.appendText(prose)
-    callbacks.setProgress(90)
-    return prose
-  }
-
   receipt?: { draftId: number; version: number; words: number; writer: string }
 
   constructor(private chapterInfo: ChapterInfo, private modelId?: string, private silent = false,
-    private candidate?: { outline: BlueprintData; previousEnding?: string }, private boundAuthor?: ActiveAuthor | null) {
+    private candidate?: { outline: BlueprintData; previousEnding?: string }) {
     super()
   }
 
   async execute({ context, callbacks }: CommandExecuteParams): Promise<string> {
     const project = useProjectStore.getState().currentProject
     if (!project) throw new Error(i18n.t('common.noProject', { ns: 'commands' }))
-    this.usedReferences.clear()
-    this.usedBookMemories.clear()
-    this.experienceRunId = undefined
-    this.experienceSceneIds = []
-    const { authorOverride: override, authorReferenceIds: _references, authorUseExperience, ...writerChapter } = this.chapterInfo
-    this.bookAuthor = this.boundAuthor === undefined
-      ? await openBookAuthor(override === undefined ? project.novelConfig.authorCore : override ?? undefined, project.path)
-      : this.boundAuthor
+    const writerChapter = this.chapterInfo
     throwIfCancelled(context)
-    if (this.bookAuthor) callbacks.log('本次正文作者：' + this.bookAuthor.snapshot.authorName + ' · ' + authorProseModel(this.bookAuthor))
 
     callbacks.log(i18n.t('generateDraft.assemblingContext', { ns: 'commands' }))
 
@@ -106,7 +63,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     const scenes = promptChapterInfo.scenes ?? []
     const chapterMaterials = (promptChapterInfo.assetRefs ?? []).map(formatWritingMaterial).join('\n')
     const count = (promptChapterInfo.assetRefs?.length ?? 0) + scenes.reduce((sum, scene) => sum + (scene.materials?.length ?? 0), 0)
-    if (count && !supportsExperience(this.bookAuthor)) callbacks.log(i18n.t('generateDraft.assetRefsInjected', { ns: 'commands', count }))
+    if (count) callbacks.log(i18n.t('generateDraft.assetRefsInjected', { ns: 'commands', count }))
 
     // ==========================================
     // [Canon] 构造叙事一致性 Canon Context（所有生成路径都强制经过此闸门）
@@ -303,30 +260,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     // [Canon] 注入叙事一致性上下文（强制最高优先级）
     promptBuilder.withCanonContext(canonRendered)
 
-    if (supportsExperience(this.bookAuthor)) {
-      const experienceScenes = projectExperienceScenes(promptChapterInfo)
-      try {
-        const plan = await preparePersonaExperience(this.bookAuthor, {
-          chapterNumber: this.chapterInfo.chapterNumber,
-          recall: authorUseExperience !== false,
-          scenes: experienceScenes,
-          purpose: 'draft',
-        }, context)
-        const currentOutline = await ipc.invoke('db:blueprint-get', this.chapterInfo.chapterNumber)
-        if (JSON.stringify(currentOutline) !== JSON.stringify(blueprint)) {
-          throw new AuthorCoreError('AUTHOR_EXPERIENCE_OUTLINE_CHANGED：章纲在准备构思期间已更新。')
-        }
-        this.experienceRunId = plan.runId
-        this.experienceSceneIds = experienceScenes.map(scene => scene.id)
-        callbacks.log(plan.status === 'disabled'
-          ? '本次已关闭阅历检索。'
-          : plan.status === 'empty' ? '本章没有匹配的已授权阅历。' : `构思模型收到 ${plan.presented.length} 条阅历。`)
-      } catch (error) {
-        if (isWorkflowCancelled(error) || useProjectStore.getState().currentProject?.path !== project.path ||
-          /AUTHOR_(?:BOOK_)?SNAPSHOT|AUTHOR_EXPERIENCE_(OUTLINE|PERMISSION)_CHANGED|PROJECT_/i.test(String(error))) throw error
-        callbacks.log('阅历构思暂不可用，本章沿用已选人格作者写稿。')
-      }
-    }
     throwIfCancelled(context)
 
     // Token 预算管控：中文约 1.5 字符/token，预留 4K 给输出
@@ -370,7 +303,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       const singleCap = targetWords > 0 ? estimateMaxTokens(Math.round(targetWords * 1.5)) : undefined
       draftText = await this.callLLM(
         prompt, promptBuilder.getSystemRole(), callbacks, singleCap ? { maxTokens: singleCap } : undefined, context, this.modelId,
-        { sceneIds: this.experienceSceneIds, stage: 'prose' },
       )
     }
     let cleanDraftText = this.stripThinkingTags(draftText)
@@ -445,25 +377,19 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     if (useProjectStore.getState().currentProject?.path !== project.path) throw new Error('项目已切换，草稿未入库。')
     const requestedVersion = await ipc.invoke('db:draft-next-version', this.chapterInfo.chapterNumber)
     throwIfCancelled(context)
-    const snapshot = this.bookAuthor?.snapshot
     const createResult = await ipc.invoke('db:draft-create', {
       chapterNumber: this.chapterInfo.chapterNumber,
       version: requestedVersion,
       source: 'write',
       ...(this.candidate ? { unwrittenOutline: this.candidate.outline } : {}),
-      ...(this.experienceRunId ? { experienceRunId: this.experienceRunId } : {}),
-      writer: this.bookAuthor
-        ? { ...authorWriter(this.bookAuthor),
-          ...(this.usedReferences.size ? { referenceIds: [...this.usedReferences] } : {}),
-          ...(this.usedBookMemories.size ? { bookMemoryVersions: [...this.usedBookMemories.values()] } : {}) }
-        : { mode: 'standard' },
+      writer: { mode: 'standard' },
       content: finalDraft,
       wordCount: this.countWords(finalDraft),
     }, project.path)
     if (!createResult.success || !createResult.id) throw new Error(createResult.error || '草稿写入失败。')
     const nextVersion = createResult.version ?? requestedVersion
     this.receipt = { draftId: createResult.id, version: nextVersion, words: this.countWords(finalDraft),
-      writer: snapshot?.authorName ?? '标准写手' }
+      writer: '标准写手' }
     const pseudoPath = `moshu://draft/${createResult.id}`
     const stillOpen = () => !context.cancelled && useProjectStore.getState().currentProject?.path === project.path
 
@@ -575,8 +501,7 @@ ${renderScenePlan(firstScenes, firstBudget)}
 5. 只输出正文纯文本，不要标题、不要 Markdown、不要任何解释。`
 
     const part1 = this.stripThinkingTags(
-      await this.callLLM(stage1Prompt, systemRole, callbacks, { maxTokens: firstTokenCap }, context, this.modelId,
-        { sceneIds: this.experienceSceneIds.slice(0, cut), stage: 'prose' }),
+      await this.callLLM(stage1Prompt, systemRole, callbacks, { maxTokens: firstTokenCap }, context, this.modelId),
     )
     const part1Words = this.countWords(part1)
     callbacks.log(`  🧩 第1段完成：${part1Words} 字（预算 ${firstBudget}）`)
@@ -611,8 +536,7 @@ ${renderScenePlan(restScenes, restBudget)}
 6. 只输出续写的正文纯文本，不要 Markdown、不要任何解释。`
 
     const part2 = this.stripThinkingTags(
-      await this.callLLM(stage2Prompt, systemRole, callbacks, { maxTokens: restTokenCap }, context, this.modelId,
-        { sceneIds: this.experienceSceneIds.slice(cut), stage: 'prose' }),
+      await this.callLLM(stage2Prompt, systemRole, callbacks, { maxTokens: restTokenCap }, context, this.modelId),
     )
     const part2Words = this.countWords(part2)
     callbacks.log(`  🧩 第2段完成：${part2Words} 字（合计 ${part1Words + part2Words} 字）`)
@@ -647,12 +571,11 @@ ${renderScenePlan(restScenes.slice(-1), restScenes.at(-1)?.words || restBudget)}
             { maxTokens: estimateMaxTokens(260) },
             context,
             this.modelId,
-            { sceneIds: this.experienceSceneIds.slice(scenes.length - 1), stage: 'continuation' },
           ),
         )
         if (finish.trim()) completed = `${merged.trimEnd()}${finish.trimStart()}`
       } catch (e) {
-        if (isWorkflowCancelled(e) || e instanceof AuthorCoreError) throw e
+        if (isWorkflowCancelled(e)) throw e
         callbacks.log(`  ⚠️ 补写结尾失败，保留原稿：${String(e)}`)
       }
     }
@@ -665,7 +588,7 @@ ${renderScenePlan(restScenes.slice(-1), restScenes.at(-1)?.words || restBudget)}
         const compressed = await this.compressDraft(completed, targetWords, systemRole, callbacks, context)
         if (compressed) return compressed
       } catch (e) {
-        if (isWorkflowCancelled(e) || e instanceof AuthorCoreError) throw e
+        if (isWorkflowCancelled(e)) throw e
         callbacks.log(`  ⚠️ 压缩失败，保留原稿：${String(e)}`)
       }
     }
@@ -711,8 +634,7 @@ ${renderScenePlan(restScenes.slice(-1), restScenes.at(-1)?.words || restBudget)}
 ${current}`
 
       const result = this.stripThinkingTags(
-        await this.callLLM(prompt, systemRole, callbacks, { maxTokens: estimateMaxTokens(ceiling) }, context, this.modelId,
-          { sceneIds: [], stage: 'compression' }),
+        await this.callLLM(prompt, systemRole, callbacks, { maxTokens: estimateMaxTokens(ceiling) }, context, this.modelId),
       )
       const words = this.countWords(result)
       callbacks.log(`  📏 第${pass}轮压缩：${currentWords} → ${words} 字（目标 ${targetWords}）`)
@@ -849,12 +771,11 @@ ${result}
             { maxTokens: estimateMaxTokens(Math.min(gap + 200, targetWords)) },
             context,
             this.modelId,
-            { sceneIds: this.experienceSceneIds.slice(Math.max(0, (chapterInfo.scenes?.length ?? 1) - 1)), stage: 'continuation' },
           )
         )
       } catch (e) {
         // 用户取消必须向上传播：吞掉的话，被取消的草稿仍会继续走 Gate 并入库
-        if (isWorkflowCancelled(e) || e instanceof AuthorCoreError) throw e
+        if (isWorkflowCancelled(e)) throw e
         callbacks.log(`  ⚠️ 续写补足失败，保留当前篇幅：${String(e)}`)
         return result
       }

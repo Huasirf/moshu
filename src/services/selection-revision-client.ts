@@ -5,7 +5,6 @@ import { draftDisplayText, savedDraftRange, validDraftRange, type DraftSelection
 import { useEditorStore } from '../stores/editor-store'
 import { useLayoutStore } from '../stores/layout-store'
 import { useProjectStore } from '../stores/project-store'
-import { authorWriter, openBookAuthor, writePersonaProse } from './author-core-client'
 import { parseDraftIdFromPath } from './editor-persistence'
 import { ipc } from './ipc-client'
 import { loadBookStyle } from './prompts/book-style'
@@ -100,17 +99,12 @@ export async function submitSelectionRevision(target: AttachedDraftSelection, op
       '圈定选段：\n' + range.text, '下文仅供衔接：\n' + draft.content.slice(range.to, range.to + 600),
     ].join('\n\n')
     const context = { data: {}, get cancelled() { return options.signal.aborted || projectChanged } }
-    const persona = await openBookAuthor(config.authorCore, projectPath)
-    guard()
-    const result = persona
-      ? await writePersonaProse(persona, prompt, system, undefined, context)
-      : await callLLMStandalone(prompt, system, { appendText: () => {} }, 'selection-revision', { thinking: false }, context, options.modelId)
+    const result = await callLLMStandalone(prompt, system, { appendText: () => {} }, 'selection-revision', { thinking: false }, context, options.modelId)
     guard()
     const saved = await ipc.invoke('db:revision-create', { selection: {
       projectPath, draftId, draftVersion: base.version, coreVersion: core.version, blueprintVersion, range, operation,
       instruction, replacement: result.trim(),
-      writer: persona ? authorWriter(persona)
-        : { mode: 'standard', model: options.modelId },
+      writer: { mode: 'standard', model: options.modelId },
     } })
     if (!saved.success || saved.id === undefined) {
       throw new Error(saved.error?.includes('REVISION_STALE') ? t('selectionChanged') : saved.error ?? t('selectionChanged'))

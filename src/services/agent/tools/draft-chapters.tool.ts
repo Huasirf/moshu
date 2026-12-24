@@ -5,7 +5,6 @@ import { ipc } from '../../ipc-client'
 import { parseDraftIdFromPath } from '../../editor-persistence'
 import { toChapterScenes } from '../../blueprint-scenes'
 import { buildAgentTool } from '../tool-registry'
-import { openConfiguredProse, type ActiveAuthor } from '../../author-core-client'
 import { missingChapterRanges, requestedRange } from '../chapter-range'
 import type { BlueprintData } from '../../../../electron/repositories/blueprint-repository'
 import type { GenerateDraftCommand as DraftCommand } from '../../workflows/commands/generate-draft.command'
@@ -56,7 +55,6 @@ export const draftChaptersTool = buildAgentTool({
       const skipped: Array<{ chapter: number; reason: string; draftId?: number; version?: number }> = []
       const failed: Array<{ chapter: number; reason: string }> = []
       const { GenerateDraftCommand } = await import('../../workflows/commands/generate-draft.command')
-      let binding: Promise<ActiveAuthor | null> | undefined
       let preceding: { chapter: number; ending: string } | undefined
       let attempted = 0
       for (const outline of plans) {
@@ -84,14 +82,12 @@ export const draftChaptersTool = buildAgentTool({
           if (hasEdits()) throw new Error('本章已有未保存的正文编辑')
           const context: WorkflowContext = { data: {}, get cancelled() { return cancelled() || hasEdits() } }
           const previousEnding = preceding?.chapter === chapter - 1 ? preceding.ending : undefined
-          binding ??= openConfiguredProse(state.currentProject?.novelConfig?.authorCore, path)
-          const bound = await binding
           const cmd = new GenerateDraftCommand({
             chapterNumber: chapter, title: outline.title, role: outline.role, purpose: outline.purpose,
             characters: outline.characters ?? [], keyEvents: outline.keyEvents, suspenseHook: outline.suspenseHook,
             scenes: toChapterScenes(outline.scenes), wordsTarget: outline.wordsTarget || undefined,
             userGuidance: [outline.userGuidance, instruction?.trim()].filter(Boolean).join('\n'),
-          }, options?.modelId, true, { outline, previousEnding }, bound ?? undefined)
+          }, options?.modelId, true, { outline, previousEnding })
           const log = (message: string) => {
             if (!cancelled()) useWorkflowStore.getState().addLog('info', '[起草 ' + attempted + '/' + plans.length + ' · 第' + chapter + '章] ' + message)
           }

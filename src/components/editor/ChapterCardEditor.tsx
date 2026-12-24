@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useProjectStore } from '../../stores/project-store'
-import { useWorkflowStore, type WorkflowContext } from '../../stores/workflow-store'
+import { useWorkflowStore } from '../../stores/workflow-store'
 import { useLayoutStore } from '../../stores/layout-store'
 import { useEditorStore } from '../../stores/editor-store'
 import { blueprintWorkspaceEditorId, registerWorkspaceFlusher } from '../../services/editor-autosave'
@@ -35,12 +35,6 @@ import { toast } from '../ui/Toast'
 import { confirm } from '../ui/Confirm'
 import { globalEventBus } from '../../shared/event-bus'
 import { EVENT_ASSET_FIELDS } from '../../shared/asset-event'
-import { EXPERIENCE_CAPABILITY, type ExperiencePlan } from '../../shared/author-experience'
-import type { SceneBeat } from '../../shared/scene-beat'
-import { openBookAuthor, preparePersonaExperience, supportsExperience } from '../../services/author-core-client'
-import { toChapterScenes } from '../../services/blueprint-scenes'
-import { projectChapterMaterials } from '../../services/scene-writing-materials'
-import { projectExperienceScenes } from '../../services/workflows/author-experience-planning'
 import SceneBeatsEditor, { type SceneMaterialOption } from './SceneBeatsEditor'
 import './chapter-plan-editor.css'
 
@@ -143,13 +137,6 @@ function ChapterCardEditorSession({ fixedChapter }: { fixedChapter?: number }) {
   const [showBlueprintDialog, setShowBlueprintDialog] = useState(false)
   const [showRehearsal, setShowRehearsal] = useState(false)
   const [showTimeline, setShowTimeline] = useState(false)
-  const [experiencePreview, setExperiencePreview] = useState<{ baseline: ChapterBlueprint; plan: ExperiencePlan } | null>(null)
-  const [experiencePending, setExperiencePending] = useState(false)
-  const experienceRequest = useRef<WorkflowContext | null>(null)
-
-  useEffect(() => () => {
-    if (experienceRequest.current) experienceRequest.current.cancelled = true
-  }, [selectedNumber])
 
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
@@ -526,70 +513,6 @@ function ChapterCardEditorSession({ fixedChapter }: { fixedChapter?: number }) {
     startWorkflow(createPlanScenesWorkflow(selected), false)
   }
 
-  const bookAuthor = currentProject?.novelConfig.authorCore
-  const canPlanExperience = bookAuthor?.mode === 'persona' && bookAuthor.runtime === 'internal' &&
-    bookAuthor.snapshot?.capabilities.includes(EXPERIENCE_CAPABILITY)
-  const requestExperienceProposal = async () => {
-    if (!selected || !projectPath || experienceRequest.current) return
-    if (dirty) {
-      toast.warning(t('chapterCard.scenePlanDirty'))
-      return
-    }
-    const context: WorkflowContext = { data: {}, cancelled: false }
-    experienceRequest.current = context
-    setExperiencePending(true)
-    setExperiencePreview(null)
-    try {
-      const author = await openBookAuthor(bookAuthor, projectPath)
-      if (!supportsExperience(author)) return
-      const assets = await ipc.invoke('db:asset-list')
-      const chapter = projectChapterMaterials({ ...selected, scenes: toChapterScenes(selected.scenes), assetRefs: undefined }, selected, assets)
-      const plan = await preparePersonaExperience(author, {
-        chapterNumber: selected.chapterNumber,
-        recall: true,
-        scenes: projectExperienceScenes(chapter),
-        purpose: 'outline',
-      }, context)
-      if (context.cancelled) return
-      if (plan.choices.length) setExperiencePreview({ baseline: selected, plan })
-      else toast.info(t('chapterCard.experienceEmpty'))
-    } catch {
-      if (!context.cancelled && useProjectStore.getState().currentProject?.path === projectPath) toast.error(t('chapterCard.experienceFailed'))
-    } finally {
-      experienceRequest.current = null
-      setExperiencePending(false)
-    }
-  }
-
-  const applyExperienceProposal = () => {
-    if (!experiencePreview || selected !== experiencePreview.baseline) return
-    const choices = new Map(experiencePreview.plan.choices.map(choice => [choice.sceneId, choice.actions]))
-    const proposedBeats = (actions: string[]): SceneBeat[] => actions.map(visibleAction => ({
-      id: crypto.randomUUID(), kind: 'action', viewpoint: '', visibleAction,
-    }))
-    const existing = selected.scenes ?? []
-    if (existing.length) {
-      updateField('scenes', existing.map((scene, index) => {
-        const actions = choices.get('scene-' + (index + 1))
-        if (!actions?.length) return scene
-        const beats = scene.beats ?? []
-        return { ...scene, planOrigin: 'author', beats: [...beats.slice(0, -1), ...proposedBeats(actions), ...beats.slice(-1)] }
-      }))
-    } else {
-      const actions = choices.get('chapter')
-      if (!actions?.length) return
-      updateField('scenes', [{
-        id: crypto.randomUUID(),
-        title: selected.title || t('chapterCard.sceneNewTitle'),
-        goal: selected.purpose || selected.keyEvents,
-        words: selected.wordsTarget || currentProject?.novelConfig.wordsPerChapter || 2000,
-        planOrigin: 'author',
-        beats: proposedBeats(actions),
-      }])
-    }
-    setExperiencePreview(null)
-  }
-
   const openBlueprintGenerator = () => {
     if (dirty) toast.warning(t('chapterCard.saveBeforeGeneration'))
     else setShowBlueprintDialog(true)
@@ -621,9 +544,7 @@ function ChapterCardEditorSession({ fixedChapter }: { fixedChapter?: number }) {
     )
   }
 
-  const writerLabel = currentProject.novelConfig.authorCore?.mode === 'persona'
-    ? t('writingWorkspace.author', { ns: 'sidebar' })
-    : t('authorCore.modeStandard')
+  const writerLabel = t('writingWorkspace.standard', { ns: 'sidebar' })
   const writeBlueprint = pinned ? (selected?.chapterNumber === nextWriteChapter ? selected : null) : nextBlueprint
 
   return (
@@ -916,32 +837,8 @@ function ChapterCardEditorSession({ fixedChapter }: { fixedChapter?: number }) {
                         <Button variant="outline" size="sm" disabled={saving} onClick={() => void handlePlanScenes()}>
                           <Sparkles size={11} /> {t('chapterCard.scenePlanGenerate')}
                         </Button>
-                        {canPlanExperience && (experiencePending
-                          ? <Button variant="ghost" size="sm" onClick={() => {
-                            if (experienceRequest.current) experienceRequest.current.cancelled = true
-                          }}>{t('chapterCard.experienceCancel')}</Button>
-                          : <Button variant="outline" size="sm" disabled={saving} onClick={() => void requestExperienceProposal()}>
-                            {t('chapterCard.experiencePlan')}
-                          </Button>)}
                       </div>
                     </header>
-
-                    {experiencePreview?.baseline === selected && <div className="chapter-plan-scene p-3 space-y-3">
-                      <p className="text-sm">{t('chapterCard.experienceProposal', { count: experiencePreview.plan.presented.length })}</p>
-                      {experiencePreview.plan.choices.map(choice => {
-                        const index = Number(choice.sceneId.replace('scene-', '')) - 1
-                        return <div key={choice.sceneId}>
-                          <strong className="text-sm">{scenes[index]?.title || selected.title || t('chapterCard.sceneNewTitle')}</strong>
-                          <ul className="list-disc ps-5 text-sm">
-                            {choice.actions.map((action, i) => <li key={i}>{action}</li>)}
-                          </ul>
-                        </div>
-                      })}
-                      <div className="flex flex-wrap gap-2">
-                        <Button size="sm" onClick={applyExperienceProposal}>{t('chapterCard.experienceApply')}</Button>
-                        <Button variant="ghost" size="sm" onClick={() => setExperiencePreview(null)}>{t('chapterCard.experienceDismiss')}</Button>
-                      </div>
-                    </div>}
 
                     {scenes.length === 0 ? (
                       <p className="chapter-plan-section__empty">{t('chapterCard.scenePlanEmpty')}</p>

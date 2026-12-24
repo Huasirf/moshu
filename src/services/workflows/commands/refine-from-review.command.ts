@@ -1,6 +1,5 @@
 ﻿import { BaseWorkflowCommand, CommandExecuteParams } from './base-command'
 import { useProjectStore } from '../../../stores/project-store'
-import { authorWriter, openConfiguredProse, writePersonaProse, type ActiveAuthor } from '../../author-core-client'
 import { getPromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
 import { loadBookStyle } from '../../prompts/book-style'
@@ -17,7 +16,6 @@ import {
 
 
 export interface RefineFromReviewParams {
-  author?: ActiveAuthor | null
   draftPath: string
   draftContent: string
   reviewReport: string
@@ -31,7 +29,6 @@ export interface RefineFromReviewParams {
 }
 
 export class RefineFromReviewCommand extends BaseWorkflowCommand<string> {
-  lastWriter?: ReturnType<typeof authorWriter>
   /** 最近一次执行生成的修订稿 id（供自动闭环读取以合并版本） */
   lastRevisionId?: number
   /** 最近一次执行生成的清洗后修订正文（供自动闭环读取） */
@@ -96,13 +93,7 @@ export class RefineFromReviewCommand extends BaseWorkflowCommand<string> {
     }
 
     // 传入 context：用户取消时能中断正在进行的流
-    const author = this.params.author === undefined ? await openConfiguredProse(project.novelConfig.authorCore, project.path) : this.params.author
-    this.lastWriter = author ? authorWriter(author) : undefined
-    const refined = author
-      ? await writePersonaProse(author, promptBuilder.build(), promptBuilder.getSystemRole(), undefined, context, undefined, undefined,
-        { chapterNumber: this.params.chapterNumber, stage: 'revision' })
-      : await this.callLLMWithBuilder(promptBuilder, callbacks, undefined, context, this.params.modelId)
-    if (author) callbacks.appendText(refined)
+    const refined = await this.callLLMWithBuilder(promptBuilder, callbacks, undefined, context, this.params.modelId)
     const cleanRefined = this.stripThinkingTags(refined)
 
     // ==========================================

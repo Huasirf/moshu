@@ -224,8 +224,10 @@ function ChapterVersions({ path, chapter, label, refresh }: { path: string; chap
           </div>
           {row.writer && <details className="version-history-writer">
             <summary>{t('versionHistory.writerReceipt')}</summary>
-            <p>{row.writer.mode === 'persona' ? row.writer.authorName || t('authorCore.modePersona') : t('authorCore.modeStandard')}
-              {row.writer.model && ` · ${row.writer.model}`}</p>
+            <p>{row.writer?.mode === 'persona'
+              ? row.writer.authorName || t('writingWorkspace.internal', { ns: 'sidebar' })
+              : t('writingWorkspace.standard', { ns: 'sidebar' })}
+              {row.writer?.model && ` · ${row.writer.model}`}</p>
             {row.writer.snapshotId && <p>{t('versionHistory.writerSnapshot')} <code>{row.writer.snapshotId}</code></p>}
             {row.writer.executionId && <p>{t('versionHistory.writerTask', { defaultValue: '写作任务' })} <code>{row.writer.executionId.slice(0, 8)}</code></p>}
             {!!row.writer.referenceIds?.length && <p>{t('versionHistory.writerReferences')} <code>{row.writer.referenceIds.join(' · ')}</code></p>}

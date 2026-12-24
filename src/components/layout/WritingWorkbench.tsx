@@ -21,7 +21,6 @@ import AIOutputPanel from '../panels/AIOutputPanel'
 import BottomPanel from '../panels/BottomPanel'
 import BooksAndThreadsSidebar from '../workbench/BooksAndThreadsSidebar'
 import WorkbenchInspector from '../workbench/WorkbenchInspector'
-import AuthorStudio from '../workbench/AuthorStudio'
 import PromptSettings from '../settings/PromptSettings'
 import './writing-workbench.css'
 
@@ -108,13 +107,7 @@ export default function WritingWorkbench() {
   const narrow = useNarrowScreen()
   const project = useProjectStore(s => s.currentProject?.path)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [corePage, setCorePage] = useState<'standard' | 'author' | null>(null)
-  const [openLetter, setOpenLetter] = useState<{ id: string; nonce: number }>()
-  useEffect(() => ipc.on('author-core:open-letter', id => {
-    setCorePage('author')
-    setDrawerOpen(false)
-    setOpenLetter(previous => ({ id, nonce: (previous?.nonce ?? 0) + 1 }))
-  }), [])
+  const [corePage, setCorePage] = useState<'standard' | null>(null)
   const [draggingPane, setDraggingPane] = useState<'writer' | 'inspector' | null>(null)
   const mode = useLayoutStore(s => s.workspaceMode)
   const sidebarOpen = useLayoutStore(s => s.sidebarOpen)
@@ -263,7 +256,7 @@ export default function WritingWorkbench() {
       <div className="workbench-sidebar" hidden={!showSidebar} aria-label={t('workbenchFrame.books')}>
         <ErrorBoundary fallbackLabel={t('sidebarRenderError', { ns: 'common' })}>
           <BooksAndThreadsSidebar onOpenThread={openThread} onOpenDocument={openDocument} onOpenPending={openChanges}
-            corePage={corePage} onOpenWritingCore={() => setCorePage('standard')} onOpenAuthorStudio={() => setCorePage('author')}
+            corePage={corePage} onOpenWritingCore={() => setCorePage('standard')}
             onOpenBookReference={tab => {
               setCorePage(null)
               setDrawerOpen(false)
@@ -274,15 +267,13 @@ export default function WritingWorkbench() {
       </div>
       <main className="workbench-frame" inert={narrow && showSidebar}>
         {corePage && <section className="workbench-main writing-core-workspace"
-          aria-label={writing(corePage === 'author' ? 'writingWorkspace.author' : 'writingCore')}>
+          aria-label={writing('writingCore')}>
           <div className="workbench-toolbar">
-            <h1>{writing(corePage === 'author' ? 'writingWorkspace.author' : 'writingWorkspace.standard')}</h1>
+            <h1>{writing('writingWorkspace.standard')}</h1>
             <button type="button" className="workbench-icon" aria-label={t('workbenchFrame.close')} onClick={() => setCorePage(null)}><X size={16} /></button>
           </div>
           <ErrorBoundary>
-            {corePage === 'standard'
-              ? <div className="min-h-0 flex-1 overflow-y-auto"><div className="mx-auto max-w-3xl px-5 py-5"><PromptSettings scope="platform" /></div></div>
-              : <AuthorStudio onConfigure={useLayoutStore.getState().openModelSettings} openLetter={openLetter} />}
+            <div className="min-h-0 flex-1 overflow-y-auto"><div className="mx-auto max-w-3xl px-5 py-5"><PromptSettings scope="platform" /></div></div>
           </ErrorBoundary>
         </section>}
         <div className="workbench-main" hidden={!!corePage}>

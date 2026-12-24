@@ -20,26 +20,12 @@ Plan each chapter's purpose, events, characters, and hook. Break its scenes into
 
 ![MoShu chapter blueprint with scenes and beats](docs/screenshots/chapter-plan.webp)
 
-### Persona Author
-
-Open the built-in author studio to work with conversations, reading notes, writing exercises, memory, and the author's own works.
-
-![MoShu Persona Author studio](docs/screenshots/author-studio.webp)
-
-[Writing exercises and feedback](docs/screenshots/author-learning.webp)
-
 ## What you can do
 
 - Organize worldbuilding, rules, characters, assets, foreshadowing, and a story timeline. Search the local knowledge base by text or configure embeddings for vector search.
 - Draft one chapter or a range from saved blueprints. Preview an insertion, rewrite, or expansion before accepting it.
 - Review continuity, rule compliance, and prose, inspect suggested changes, and compare drafts before finalizing a chapter.
-- Use the standard writer or select a Persona Author for a book. The built-in writer can bring accepted techniques and relevant reading experience into the book's existing constraints. A book can pin an author snapshot, and drafts record their writer provenance.
-
-The optional standalone `author-core` service loads a local persona file and exposes a prose-writing endpoint on loopback. Its setup and protocol are documented separately. [Standalone service](author-core/README.md)
-
-## Sample chapters
-
-MoShu's built-in Persona Author used Gemini (model ID `gemini-3.8-flash`) to draft and revise two fictional chapters, *The Umbrella Repair Ticket* and *The Last Ferry*. The Chinese showcase includes the complete revised outputs, prompts, and review notes. [Read the sample chapters](docs/samples/gemini-persona-chapters.md)
+- Ask the assistant for a task from the box at the bottom of the writing area, or chat with it while the manuscript stays open.
 
 ## Run from source
 

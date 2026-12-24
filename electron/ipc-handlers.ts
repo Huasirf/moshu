@@ -1,9 +1,7 @@
 ﻿import { ensureMoshuHome, MOSHU_HOME } from './utils/config-utils'
 import { migrateLegacyGlobalHome } from './utils/legacy-migration'
 
-import { registerAuthorCycleController } from './controllers/author-cycle-controller'
 import { registerConfigController } from './controllers/config-controller'
-import { registerAuthorCoreController } from './controllers/author-core-controller'
 import { registerProjectController } from './controllers/project-controller'
 import { registerFSController } from './controllers/fs-controller'
 import { registerLLMController } from './controllers/llm-controller'
@@ -23,9 +21,7 @@ export function registerIPCHandlers() {
   ensureMoshuHome()
 
   // 挂载控制器路由
-  registerAuthorCycleController()
   registerConfigController()
-  registerAuthorCoreController()
   registerProjectController()
   registerFSController()
   registerLLMController()

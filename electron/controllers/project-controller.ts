@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, dialog, shell } from 'electron'
+import { ipcMain, dialog, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -11,9 +11,6 @@ import { requireProjectDatabase } from '../repositories/rehearsal-repository'
 import { seedRuleItemsFromRulebook } from '../repositories/rule-repository'
 import { PipelineRepository } from '../repositories/pipeline-repository'
 import { CHAPTER_STAGES } from '../../src/shared/chapter-stage'
-import { DraftRepository } from '../repositories/draft-repository'
-import { BlueprintRepository } from '../repositories/blueprint-repository'
-import { authorStudio } from '../services/author-studio-service'
 import { listRegistry, upsertRegistryEntry, removeRegistryEntry, setRegistryPinned } from '../utils/project-registry'
 import {
   checkProjectCreateAccess, checkProjectOpenAccess, grantPathAccess, toSafeFolderName,
@@ -83,19 +80,6 @@ function refreshRegistryEntry(projectPath: string, fallbackName?: string) {
 }
 
 export function registerProjectController() {
-  ipcMain.handle('author-core:proposal-project', async (event, requestId: string) => {
-    const proposal = authorStudio.approvedWorkProposal(requestId)
-    if (!proposal) throw new Error('AUTHOR_PROPOSAL_PROJECT_NOT_APPROVED')
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (!window) return null
-    const selected = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'], title: '选择新书的保存位置' })
-    if (selected.canceled || !selected.filePaths[0] || event.sender.isDestroyed()) return null
-    const current = authorStudio.approvedWorkProposal(requestId)
-    if (!current || current.workId !== proposal.workId) throw new Error('AUTHOR_PROPOSAL_PROJECT_CHANGED')
-    grantPathAccess(selected.filePaths[0], 'write')
-    return createProjectFromApprovedProposal({ ...current, parentPath: selected.filePaths[0] })
-  })
-
   // 创建新项目
   ipcMain.handle('project:create', async (_event, config: {
     name: string; path: string; genre: string; targetAudience: string
@@ -466,54 +450,3 @@ export function registerProjectController() {
   })
 }
 
-/** Creates an independent book from an approved sample. */
-export function createProjectFromApprovedProposal(input: {
-  title: string
-  parentPath: string
-  sample: string
-  chapterCount: number
-  workId: string
-}) {
-  const folderName = toSafeFolderName(input.title)
-  if (!folderName || !path.isAbsolute(input.parentPath) || !input.sample.trim() ||
-    !Number.isSafeInteger(input.chapterCount) || input.chapterCount < 1) {
-    throw new Error('AUTHOR_PROPOSAL_PROJECT_INVALID')
-  }
-  const destination = path.join(canonicalizePath(input.parentPath), folderName)
-  const marker = (dir: string) => path.join(dir, DIR_MOSHU_INTERNAL, 'author-proposal.json')
-  const ready = readJsonFile<{ workId: string; wordCount: number } | null>(marker(destination), null)
-  const register = (wordCount: number) => {
-    addRecentProject({ name: input.title, path: destination, updatedAt: new Date().toISOString() })
-    upsertRegistryEntry({ path: destination, name: input.title, genre: '原创', totalChapters: input.chapterCount,
-      draftedCount: 1, wordCount })
-    return { path: destination }
-  }
-  if (ready?.workId === input.workId) return register(ready.wordCount)
-  const access = checkProjectCreateAccess(destination)
-  if (!access.ok) throw new Error(access.error)
-  if (fs.existsSync(destination)) throw new Error('该位置已有同名目录，请选择其他位置。')
-  const previous = getCurrentProjectPath()
-  const staging = fs.mkdtempSync(path.join(path.dirname(destination), '.moshu-proposal-'))
-  try {
-    fs.mkdirSync(path.join(staging, DIR_PROMPTS), { recursive: true })
-    initProjectDatabase(staging)
-    ProjectCoreRepository.init(input.title)
-    ProjectCoreRepository.update({ genre: '原创', totalChapters: input.chapterCount })
-    BlueprintRepository.upsert({ chapterNumber: 1, title: input.title, role: '开篇', purpose: '独立试写',
-      keyEvents: '', characters: [], suspenseHook: '', userGuidance: '', notes: '', notesUpdatedAt: '' })
-    const wordCount = input.sample.replace(/\s/g, '').length
-    DraftRepository.createWithVersion({ chapterNumber: 1, version: 1, source: 'write',
-      content: input.sample, wordCount }, { markDrafted: true })
-    closeProjectDatabase()
-    fs.writeFileSync(marker(staging), JSON.stringify({ workId: input.workId, wordCount }), { flag: 'wx' })
-    if (fs.existsSync(destination)) throw new Error('该位置已有同名目录，请选择其他位置。')
-    fs.renameSync(staging, destination)
-    return register(wordCount)
-  } finally {
-    if (getCurrentProjectPath() === staging) closeProjectDatabase()
-    if (fs.existsSync(staging) && path.dirname(path.resolve(staging)) === path.dirname(destination)) {
-      fs.rmSync(staging, { recursive: true, force: true })
-    }
-    if (previous && previous !== getCurrentProjectPath()) initProjectDatabase(previous)
-  }
-}
