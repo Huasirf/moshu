@@ -47,6 +47,8 @@ const labels = {
   link_only: ['读取指定链接', 'Read supplied links', 'Читать указанные ссылки'],
   search: ['按主题搜索', 'Search by topic', 'Поиск по теме'],
   scheduled: ['定时研究', 'Scheduled research', 'Исследования по расписанию'],
+  conversationMode: ['主对话联网', 'Main chat web access', 'Сеть в главном чате'],
+  conversationOutsideWindow: ['允许主对话在活动时段外联网', 'Allow main chat to go online outside activity hours', 'Разрешить сеть в чате вне часов активности'],
   sources: ['允许的来源', 'Allowed sources', 'Разрешённые источники'],
   web: ['公开网页', 'Public web pages', 'Общедоступные веб-страницы'],
   bilibili: ['B 站公开资料', 'Public Bilibili content', 'Общедоступные материалы Bilibili'],
@@ -99,6 +101,9 @@ const labels = {
   'action.research': ['读取研究来源', 'Read a research source', 'Чтение источника исследования'],
   'action.autonomous-search': ['自主试学搜索', 'Independent study search', 'Самостоятельный поиск'],
   'action.autonomous-read': ['自主试学读取', 'Independent study reading', 'Самостоятельное чтение'],
+  'action.chat-search': ['对话搜索', 'Chat search', 'Поиск в чате'],
+  'action.chat-open': ['对话读取', 'Chat reading', 'Чтение в чате'],
+  'action.chat-read': ['对话读取', 'Chat reading', 'Чтение в чате'],
   'action.subtitles': ['读取 B 站字幕', 'Read Bilibili subtitles', 'Чтение субтитров Bilibili'],
   'action.media-read': ['Envoy 媒体读取', 'Read media with Envoy', 'Чтение медиа Envoy'],
   'plugin.web-reader': ['网页阅读器', 'Web reader', 'Чтение веб-страниц'],
@@ -321,6 +326,7 @@ function SettingsForm({ snapshot, draft, change, saving, label, submit, reset, s
   const disabled = !submit || saving
   const off = draft.webAccess === 'off'
   const searching = draft.webAccess === 'search' || draft.webAccess === 'scheduled'
+  const conversationMode = draft.conversationWebAccess ?? 'off'
   const providerChanged = (draft.searchProvider ?? 'auto') !== (snapshot.settings.searchProvider ?? 'auto')
   const canSelectSearch = searchReady || providerChanged
   return <form className="author-runtime-card" onSubmit={submit}>
@@ -346,6 +352,22 @@ function SettingsForm({ snapshot, draft, change, saving, label, submit, reset, s
         </NativeSelect>
       </label>
       {!searchReady && <small className="author-runtime-muted">{label('searchUnavailable')}</small>}
+      <label className="author-runtime-field">
+        <span>{label('conversationMode')}</span>
+        <NativeSelect value={conversationMode} disabled={off} onChange={event => change({
+          ...draft, conversationWebAccess: event.currentTarget.value as NonNullable<AuthorRuntimeSettings['conversationWebAccess']>,
+        })}>
+          <option value="off">{label('off')}</option>
+          <option value="link_only">{label('link_only')}</option>
+          <option value="search" disabled={!searching || !canSelectSearch}>{label('search')}</option>
+        </NativeSelect>
+      </label>
+      <label className="author-runtime-field">
+        <span>{label('conversationOutsideWindow')}</span>
+        <input type="checkbox" disabled={off || conversationMode === 'off'}
+          checked={draft.conversationOutsideWindow ?? true}
+          onChange={event => change({ ...draft, conversationOutsideWindow: event.currentTarget.checked })} />
+      </label>
     </fieldset>
     <fieldset className="author-runtime-fields" disabled={disabled || off}>
       <legend>{label('sources')}</legend>

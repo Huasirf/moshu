@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Activity, BookOpen, ExternalLink, Eye, RefreshCw, Search, Shield, Video } from 'lucide-react'
-import type {
-  AuthorActivityDetail, AuthorActivityEvent, AuthorActivityKind, AuthorActivityPage, AuthorActivityQuery,
-  AuthorAutonomyPatch, AuthorAutonomyState,
+import {
+  AUTHOR_AUTONOMY_QUOTA_MAX, type AuthorActivityDetail, type AuthorActivityEvent, type AuthorActivityKind,
+  type AuthorActivityPage, type AuthorActivityQuery, type AuthorAutonomyPatch, type AuthorAutonomyState,
 } from '../../shared/author-research'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../ui/Button'
@@ -34,6 +34,9 @@ const labels = {
   modelLimit: ['每日模型调用', 'Model calls per day', 'Вызовы модели в день'],
   videoQueue: ['已授权的视频链接，每行一个', 'Authorized video links, one per line', 'Разрешённые ссылки на видео, по одной на строку'],
   save: ['保存权限', 'Save permissions', 'Сохранить настройки'],
+  saveConflict: ['权限版本已变化，请重新读取后再保存。', 'The permissions changed elsewhere. Reload them before saving.', 'Разрешения изменились в другом окне. Перечитайте их перед сохранением.'],
+  saveInvalid: ['权限值不符合当前限制。', 'One or more permission values are outside the allowed limits.', 'Одно или несколько значений разрешений выходят за допустимые пределы.'],
+  reloadPolicy: ['重新读取权限', 'Reload permissions', 'Перечитать разрешения'],
   online: ['运行中', 'Online', 'Активна'],
   offline: ['已暂停', 'Paused', 'Приостановлена'],
   suspended: ['当前不在线', 'Currently offline', 'В настоящее время офлайн'],
@@ -157,6 +160,7 @@ export default function AuthorLearningTimeline({
   const [error, setError] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(false)
+  const [saveErrorCode, setSaveErrorCode] = useState<string | null>(null)
   const [queue, setQueue] = useState('')
   const [filterDraft, setFilterDraft] = useState('')
   const requestEpoch = useRef(0)
@@ -222,6 +226,7 @@ export default function AuthorLearningTimeline({
     if (!policy || !policyDraft || saving) return
     setSaving(true)
     setSaveError(false)
+    setSaveErrorCode(null)
     try {
       const { revision: _revision, ...nextPolicy } = policyDraft
       nextPolicy.videoQueue = queue.split(/\r?\n/u).map(value => value.trim()).filter(Boolean)
@@ -229,7 +234,10 @@ export default function AuthorLearningTimeline({
       setPolicy(next)
       setPolicyDraft(next.policy)
       setQueue(next.policy.videoQueue.join('\n'))
-    } catch { setSaveError(true) }
+    } catch (error) {
+      setSaveError(true)
+      setSaveErrorCode(error instanceof Error ? error.message : 'AUTHOR_AUTONOMY_SAVE_FAILED')
+    }
     finally { setSaving(false) }
   }
 
@@ -268,7 +276,19 @@ export default function AuthorLearningTimeline({
     </header>
     <div className="author-runtime-content author-learning-timeline">
       {error && <p className="author-runtime-error" role="alert">{label('loadError')}</p>}
-      {saveError && <p className="author-runtime-error" role="alert">{label('saveError')}</p>}
+      {saveError && <div className="author-runtime-error" role="alert">
+        <p>{saveErrorCode === 'AUTHOR_AUTONOMY_REVISION_CONFLICT' ? label('saveConflict')
+          : saveErrorCode === 'AUTHOR_AUTONOMY_INVALID_POLICY' ? label('saveInvalid') : label('saveError')}</p>
+        {saveErrorCode && <p><code>{saveErrorCode}</code></p>}
+        {saveErrorCode === 'AUTHOR_AUTONOMY_REVISION_CONFLICT' && <Button type="button" variant="outline" size="sm"
+          disabled={saving || busy} onClick={() => {
+            setPolicy(undefined)
+            setPolicyDraft(undefined)
+            setSaveError(false)
+            setSaveErrorCode(null)
+            setRefresh(value => value + 1)
+          }}>{label('reloadPolicy')}</Button>}
+      </div>}
       {policy && selectedPolicy && <section className="author-runtime-card">
         <header className="author-runtime-heading">
           <strong>{policy.online && !policy.suspended ? label('online') : label('offline')}</strong>
@@ -299,7 +319,8 @@ export default function AuthorLearningTimeline({
             ['dailyTasks', 'taskLimit'], ['dailyReadingUnits', 'bookLimit'],
             ['dailyVideos', 'videoLimit'], ['dailyModelCalls', 'modelLimit'],
           ] as const).map(([field, name]) => <label className="author-runtime-field" key={field}>
-            <span>{label(name)}</span><input className="author-runtime-number" type="number" min={0} max={field === 'dailyTasks' ? 12 : 20}
+            <span>{label(name)}</span><input className="author-runtime-number" type="number" min={0}
+              max={AUTHOR_AUTONOMY_QUOTA_MAX}
               value={policyDraft?.[field] ?? selectedPolicy[field]} disabled={saving}
               onChange={event => { const value = Number(event.currentTarget.value); if (Number.isSafeInteger(value)) void patch({ [field]: value }) }} />
           </label>)}

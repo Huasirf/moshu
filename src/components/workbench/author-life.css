@@ -32,26 +32,12 @@
 .author-life-error { color: var(--color-error); }
 
 .author-life-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(220px, 0.8fr);
-  align-items: center;
-  gap: clamp(12px, 3vw, 32px);
   padding: clamp(14px, 3vw, 28px);
   border: 1px solid var(--color-border);
   border-radius: 10px;
   background: linear-gradient(120deg, var(--life-accent), var(--life-raised) 70%);
 }
 .author-life-hero-copy { display: grid; min-width: 0; gap: 12px; }
-.author-life-illustration { display: grid; justify-items: center; gap: 6px; }
-.author-life-illustration img {
-  display: block;
-  width: min(100%, 350px);
-  height: auto;
-  aspect-ratio: 1;
-  object-fit: cover;
-  border-radius: 8px;
-}
-.author-life-illustration a { color: var(--color-text-secondary); font-size: 11px; }
 .author-life-share {
   display: grid;
   gap: 7px;
@@ -208,7 +194,5 @@
 }
 
 @container author-life (max-width: 640px) {
-  .author-life-hero { grid-template-columns: minmax(0, 1fr); }
-  .author-life-illustration img { max-width: 240px; }
   .author-life-columns { grid-template-columns: minmax(0, 1fr); }
 }

@@ -62,6 +62,8 @@ const reminderDelay = 60 * 60_000
 const reminderGap = 6 * reminderDelay
 const reminderLimits = [15, 60, 240, 1440]
 const reminderMax = 1
+const proactiveEventPrefix = 'proactive:'
+type ProactiveMailPolicy = { enabled: boolean; dailyLimit: number; quietHours: number }
 const defaultTimeZone = 'Asia/Shanghai'
 const hash = (items: unknown[]) => createHash('sha256').update(JSON.stringify(items)).digest('hex')
 
@@ -111,6 +113,21 @@ function dayFormatter(timeZone: string) {
 
 export function authorConversationDay(at = Date.now(), timeZone = defaultTimeZone) {
   return dayFormatter(timeZone).format(time(at))
+}
+
+export function authorProactiveUsage(db: Database.Database, authorId: string, day: string) {
+  const hasTable = (table: string) =>
+    Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table))
+  const sources: string[] = []
+  if (hasTable('author_growth_observations')) {
+    sources.push('SELECT day, at FROM author_growth_observations WHERE authorId = @authorId AND notified = 1')
+  }
+  if (hasTable('author_conversation_events')) {
+    sources.push("SELECT day, at FROM author_conversation_events WHERE authorId = @authorId AND eventKey GLOB 'proactive:*'")
+  }
+  if (!sources.length) return { today: 0, latest: null }
+  return db.prepare(`SELECT count(CASE WHEN day = @day THEN 1 END) AS today, max(at) AS latest
+    FROM (${sources.join(' UNION ALL ')})`).get({ authorId, day }) as { today: number; latest: number | null }
 }
 
 function endOfDay(at: number, format: Intl.DateTimeFormat, day: string) {
@@ -328,6 +345,7 @@ export class AuthorConversationRepository {
       Boolean(input.request) !== (input.kind === 'request') ||
       [input.activityId, input.replyToEventId].some(id => id !== undefined && !validId(id))) invalid()
     const key = clean(input.key, 256)
+    if (key.startsWith(proactiveEventPrefix)) invalid()
     const text = clean(input.text, 1_500)
     const topic = optionalText(input.topic, 180)
     const evidence = cleanEvidence(input.evidence)
@@ -379,6 +397,33 @@ export class AuthorConversationRepository {
           (id, authorId, day, purposeKey, status, revision, requestedAt, expiresAt, items)
           VALUES (?, ?, ?, ?, 'pending', 1, ?, ?, ?)`).run(id, this.authorId, day, purposeKey, at, expiresAt, JSON.stringify(items))
       }
+      return this.get(id, at)
+    }).immediate()
+  }
+
+  canAppendProactive(timeZone: string, policy: ProactiveMailPolicy, at = Date.now()): boolean {
+    if (!policy.enabled || policy.dailyLimit <= 0) return false
+    const sent = authorProactiveUsage(this.db, this.authorId, authorConversationDay(at, timeZone))
+    return sent.today < policy.dailyLimit && (sent.latest === null || at - sent.latest >= policy.quietHours * 3_600_000)
+  }
+
+  appendProactive(input: {
+    activityId: string; text: string; topic?: string; evidence: AuthorConversationEvidence[]; timeZone: string; at?: number
+  }, policy: ProactiveMailPolicy): AuthorConversationEvent | null {
+    if (!validId(input.activityId)) invalid()
+    const text = clean(input.text, 1_500)
+    const topic = optionalText(input.topic, 180)
+    const evidence = cleanEvidence(input.evidence)
+    const at = time(input.at ?? Date.now())
+    const day = authorConversationDay(at, input.timeZone)
+    const key = proactiveEventPrefix + input.activityId
+    const id = hash([this.authorId, key])
+    return this.db.transaction(() => {
+      if (this.event(id) || !this.canAppendProactive(input.timeZone, policy, at)) return null
+      this.db.prepare(`INSERT INTO author_conversation_events
+        (id, authorId, eventKey, kind, day, at, text, topic, evidence, activityId)
+        VALUES (?, ?, ?, 'observation', ?, ?, ?, ?, ?, ?)`)
+        .run(id, this.authorId, key, day, at, text, topic ?? null, JSON.stringify(evidence), input.activityId)
       return this.get(id, at)
     }).immediate()
   }

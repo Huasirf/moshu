@@ -73,6 +73,19 @@ describe('author reading source', () => {
     expect(pieces.every(piece => piece.length <= 4000 && Buffer.from(piece).toString() === piece)).toBe(true)
   })
 
+  it('joins adjacent duplicated title lines into one chapter without changing the source text', async () => {
+    const opening = '第1章 雨水\n\n第1章 雨水火车进站了。\n车厢里亮着灯。\n'
+    const second = '第2章 乘客\n第2章 乘客\n她把箱子提下来。'
+    const path = await fixture(opening + second)
+    const index = await indexReadingSource(path)
+    expect(index.units.map(unit => [unit.chapterOrdinal, unit.title])).toEqual([[1, '第1章 雨水'], [2, '第2章 乘客']])
+    expect(await readReadingUnit(path, index.sha256, index.units[0])).toBe(opening)
+    expect(await readReadingUnit(path, index.sha256, index.units[1])).toBe(second)
+    const legacy = await indexReadingSource(path, undefined, { preserveChapterBreaks: true })
+    expect(legacy.units.map(unit => unit.chapterOrdinal)).toEqual([1, 2, 3, 4])
+    expect(await readReadingUnit(path, legacy.sha256, legacy.units[0])).toBe('第1章 雨水\n\n')
+  })
+
   it.each([
     Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('中文正文\r\n中文', 'utf16le')]),
     Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('中文正文\r\n中文', 'utf16le').swap16()]),

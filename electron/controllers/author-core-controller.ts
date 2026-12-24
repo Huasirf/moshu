@@ -22,7 +22,7 @@ import { authorBilibiliAccountFor } from '../services/author-bilibili-account'
 import type { BilibiliSubtitleInput } from '../services/author-bilibili-subtitles'
 import { prepareStyleTextSource } from '../services/style-learning-source'
 import type { StyleLearningCommit, StyleLearningInput } from '../../src/shared/style-learning'
-import type { ExperienceFeedback, ExperiencePlanInput, ReadingEnroll, ReadingMutation, ReadingPlanKind, ReadingPlanMutation, ReadingStep, SourceUse } from '../../src/shared/author-experience'
+import type { ExperienceFeedback, ExperiencePlanInput, ReadingEnroll, ReadingMutation, ReadingPlanKind, ReadingPlanMutation, ReadingPreview, ReadingStep, SourceUse } from '../../src/shared/author-experience'
 
 async function readResponse(response: Response, maxBytes: number): Promise<unknown> {
   if (!response.ok || !response.body) {
@@ -105,6 +105,22 @@ export function registerAuthorCoreController() {
     const selected = await dialog.showOpenDialog(window, { properties: ['openFile'], filters: [{ name: 'TXT', extensions: ['txt'] }] })
     return selected.canceled || sender.isDestroyed() ? undefined : selected.filePaths[0]
   }
+  const confirmReenrollment = async (sender: Electron.WebContents, preview: ReadingPreview) => {
+    if (sender.isDestroyed()) return false
+    if (!preview.previouslyRemoved) return true
+    const window = BrowserWindow.fromWebContents(sender)
+    if (!window) return false
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question',
+      message: '重新加入以前移除的 TXT？',
+      detail: `《${preview.title}》会从头建立阅读记录，已删除的进度和笔记不会恢复。`,
+      buttons: ['取消', '重新加入'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    })
+    return response === 1 && !sender.isDestroyed()
+  }
   ipcMain.handle('author-core:reading-pick', async event => {
     const path = await pickTxt(event.sender)
     return path ? authorStudio.reading().preview(path, event.sender.id) : null
@@ -128,11 +144,13 @@ export function registerAuthorCoreController() {
     const path = await pickTxt(event.sender)
     if (!path) return null
     const preview = await authorStudio.reading().preview(path, event.sender.id)
+    if (!await confirmReenrollment(event.sender, preview)) return null
     const first = preview.chapters[0]
     const last = preview.chapters.at(-1)
     if (!first || !last) throw new Error('AUTHOR_READING_EMPTY_SOURCE')
     const sourceId = authorStudio.reading().enroll({
       token: preview.token, startOrdinal: first.startOrdinal, endOrdinal: last.endOrdinal, usage, extend: true,
+      reenrollRemoved: preview.previouslyRemoved,
     }, event.sender.id)
     return studyFull(event.sender, sourceId)
   })
@@ -143,11 +161,12 @@ export function registerAuthorCoreController() {
     const path = await pickTxt(event.sender)
     if (!path) return null
     const preview = await authorStudio.reading().preview(path, event.sender.id)
+    if (!await confirmReenrollment(event.sender, preview)) return null
     const first = preview.chapters[0]
     const last = preview.chapters.at(-1)
     if (!first || !last) throw new Error('AUTHOR_READING_EMPTY_SOURCE')
     const sourceId = authorStudio.reading().enroll({ token: preview.token, startOrdinal: first.startOrdinal,
-      endOrdinal: last.endOrdinal, usage, extend: true }, event.sender.id)
+      endOrdinal: last.endOrdinal, usage, extend: true, reenrollRemoved: preview.previouslyRemoved }, event.sender.id)
     const plan = authorStudio.reading().createPlan({ sourceId, kind })
     const controller = new AbortController()
     const stop = () => controller.abort()
@@ -196,9 +215,10 @@ export function registerAuthorCoreController() {
     const preview = await authorStudio.reading().preview(dialogResult.filePaths[0], event.sender.id)
     const endOrdinal = preview.chapters.at(-1)?.endOrdinal
     if (!endOrdinal) throw new Error('AUTHOR_READING_INVALID_RANGE')
-    if (event.sender.isDestroyed()) return null
+    if (!await confirmReenrollment(event.sender, preview)) return null
     return authorStudio.reading().enrollApproved({ token: preview.token,
-      startOrdinal: preview.chapters[0].startOrdinal, endOrdinal, usage: input.usage, extend: true }, event.sender.id,
+      startOrdinal: preview.chapters[0].startOrdinal, endOrdinal, usage: input.usage, extend: true,
+      reenrollRemoved: preview.previouslyRemoved }, event.sender.id,
     enroll => authorStudio.conversation().resolve({
       id: input.id, expectedRevision: input.expectedRevision, decision: 'grant', itemIds: [input.itemId],
     }, { bindBook: enroll }))

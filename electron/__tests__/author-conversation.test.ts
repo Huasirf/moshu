@@ -47,6 +47,34 @@ describe('persona main conversation and resource grants', () => {
     expect(new AuthorConversationRepository(db, 'other-author').get(first.id, at)).toBeNull()
   })
 
+  it('delivers one message per activity and shares the quiet period and daily budget with growth mail', () => {
+    const growth = new AuthorGrowthRepository(db, 'local-author')
+    growth.settings({ ...growth.profile(), mailEnabled: true, proactiveDailyLimit: 2, proactiveQuietHours: 1 })
+    const zone = 'Asia/Shanghai'
+    const policy = { enabled: true, dailyLimit: 2, quietHours: 1 }
+    const message = (id: string, when: number) => ({
+      activityId: id, text: '我刚读到一处有意思的交接安排。', evidence: [{ referenceId: 'public-reference' }],
+      timeZone: zone, at: when,
+    })
+    const writeGrowth = (id: string, when: number) => growth.record({
+      topic: '交接', text: '想和你聊聊这段。', referenceIds: [id],
+    }, zone, when)
+    const elapsed = 3_600_000
+    expect(writeGrowth('read-before', at)).toBeTruthy()
+    expect(conversation.appendProactive(message('too-soon', at + 1), policy)).toBeNull()
+    const delivered = conversation.appendProactive(message('network-run', at + elapsed), policy)!
+    expect(delivered).toMatchObject({ kind: 'observation', activityId: 'network-run', readAt: null })
+    expect(conversation.appendProactive(message('network-run', at + elapsed), policy)).toBeNull()
+    expect(writeGrowth('read-same-day', at + elapsed * 2)).toBeUndefined()
+    expect(conversation.appendProactive(message('network-same-day', at + elapsed * 2), policy)).toBeNull()
+    const serverRestart = new AuthorConversationRepository(db, 'local-author')
+    expect(serverRestart.page().events.filter(event => event.activityId === 'network-run')).toHaveLength(1)
+    const tomorrow = at + dayMs
+    expect(conversation.appendProactive(message('new-day', tomorrow), policy)?.id).toBeTruthy()
+    expect(writeGrowth('read-next-day', tomorrow + 1)).toBeUndefined()
+    expect(conversation.appendProactive(message('disabled', tomorrow + elapsed), { ...policy, enabled: false })).toBeNull()
+  })
+
   it('never increases quota by reading and only grants the selected item once', () => {
     const event = conversation.append(mediaRequest('request-1'))!
     expect(conversation.markRead(event.id, at + 1).request?.status).toBe('pending')

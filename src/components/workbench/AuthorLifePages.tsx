@@ -14,7 +14,7 @@ export type OpenAuthorActivity = (activityId?: string, sequence?: number) => voi
 export type OpenAuthorReading = (sourceId: string, noteId?: string) => void
 
 const labels = {
-  home: ['大肥鱼的窝', 'Big Fat Fish’s home', 'Дом Большой Рыбы'],
+  home: ['人格主页', 'Persona home', 'Главная автора'],
   chat: ['跟她说话', 'Talk to her', 'Поговорить'],
   wake: ['现在叫醒', 'Wake her now', 'Разбудить сейчас'],
   waking: ['正在唤醒…', 'Waking her…', 'Пробуждение…'],
@@ -227,11 +227,6 @@ export function AuthorLifeHome({
           </div>}
         </section>
       </div>
-      <figure className="author-life-illustration">
-        <img src={`${import.meta.env.BASE_URL}author-home/fish.jpg`} alt="" width="1024" height="1024" />
-        <figcaption><a href="https://github.com/mochi-fish/dsh-fish/blob/c5aea790697ce4ff3259022d8eb672e8643fecf3/media/fish.jpg"
-          target="_blank" rel="noreferrer">大肥鱼 · dsh-fish</a></figcaption>
-      </figure>
     </section>
     {openShelf && <div className="author-life-actions">
       <Button type="button" size="sm" variant="outline" onClick={() => openShelf('note')}><StickyNote size={14} aria-hidden="true" />{label('notes')}</Button>

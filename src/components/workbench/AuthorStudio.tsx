@@ -23,7 +23,7 @@ import AuthorEnvoyPanel from './AuthorEnvoyPanel'
 import AuthorReadingPanel, { type AuthorReadingPanelProps } from './AuthorReadingPanel'
 import AuthorWebLearningPanel from './AuthorWebLearningPanel'
 import AuthorStoryWorks from './AuthorStoryWorks'
-import AuthorConversationEvents from './AuthorConversationEvents'
+import { AuthorConversationCard } from './AuthorConversationEvents'
 import AuthorLearningTimeline from './AuthorLearningTimeline'
 import { AuthorDiaryPermissions, AuthorLifeHome, AuthorLifeDiary, AuthorLifeInbox } from './AuthorLifePages'
 import AuthorLifeVisits from './AuthorLifeVisits'
@@ -144,6 +144,16 @@ const defaultLabels: Record<string, string> = {
   model: '人格核心模型',
   references: '参考来源',
   tool: '工具记录',
+  'chatWeb.plan': '联网判断',
+  'chatWeb.search': '搜索公开来源',
+  'chatWeb.open': '读取公开来源',
+  'chatWeb.answer': '本轮联网依据',
+  'chatWeb.status.running': '进行中',
+  'chatWeb.status.ok': '完成',
+  'chatWeb.status.partial': '部分读取',
+  'chatWeb.status.failed': '失败',
+  'chatWeb.status.blocked': '未执行',
+  'chatWeb.status.empty': '无可读结果',
   user: '你',
   assistant: '人格作者',
   intentLabel: '会话任务',
@@ -240,10 +250,16 @@ function Receipt({ data, label }: { data: string; label: Label }) {
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) receipt = parsed as Record<string, unknown>
   } catch { /* The backend also emits plain-text receipts. */ }
   const readText = (value: unknown) => typeof value === 'string' ? value : ''
-  const heading = readText(receipt?.title) || readText(receipt?.name) || label('tool')
-  const detail = readText(receipt?.detail) || readText(receipt?.message)
+  const isChatWeb = receipt?.name === 'chat_web'
+  const toolKey = `chatWeb.${readText(receipt?.tool)}`
+  const heading = isChatWeb
+    ? label(toolKey, defaultLabels[toolKey] ?? label('tool'))
+    : readText(receipt?.title) || readText(receipt?.name) || label('tool')
+  const detail = readText(receipt?.detail) || readText(receipt?.message) || readText(receipt?.code)
   const coverage = readText(receipt?.coverage)
-  const status = readText(receipt?.status)
+  const statusValue = readText(receipt?.status)
+  const statusKey = `chatWeb.status.${statusValue}`
+  const status = isChatWeb && statusValue ? label(statusKey, defaultLabels[statusKey] ?? statusValue) : statusValue
   const sources = Array.isArray(receipt?.sources)
     ? receipt.sources.flatMap((source: unknown) => {
       if (!source || typeof source !== 'object') return []
@@ -259,12 +275,14 @@ function Receipt({ data, label }: { data: string; label: Label }) {
       <strong>{label('references')}</strong>
       <ul>{sources.map(({ title, url, locator, coverage }, index) => (
         <li key={index}>
-          <span>{[title, locator, coverage].filter(Boolean).join(' · ')}</span>
-          {!!url && url !== title && <small>{url}</small>}
+          {/^https:\/\//i.test(url)
+            ? <a href={url} target="_blank" rel="noreferrer">{title}</a>
+            : <span>{title}</span>}
+          {(locator || coverage) && <small>{[locator, coverage].filter(Boolean).join(' · ')}</small>}
         </li>
       ))}</ul>
     </div>}
-    {!detail && !coverage && sources.length === 0 && <p>{data}</p>}
+    {!isChatWeb && !detail && !coverage && sources.length === 0 && <p>{data}</p>}
   </details>
 }
 
@@ -485,6 +503,11 @@ export default function AuthorStudio({ onConfigure, openLetter }: { onConfigure:
   const draftKey = selectedConversation ?? ''
   const input = drafts[draftKey] ?? ''
   const selectedJobs = jobs.filter(job => job.conversationId === selectedConversation).reverse()
+  const conversationItems = [
+    ...selectedJobs.map(job => ({ kind: 'job' as const, at: job.createdAt, job })),
+    ...(selectedConversation === mainThreadId ? mainEvents : []).map(event => ({ kind: 'event' as const, at: event.createdAt, event })),
+  ].sort((left, right) => left.at - right.at ||
+    (left.kind === 'event' && right.kind === 'event' ? left.event.sequence - right.event.sequence : 0))
   const latestJob = selectedJobs.at(-1)
   const auxiliaryPage = isAuxiliaryPage(inspector) ? inspector : null
   const chatOpen = auxiliaryPage ? chatOpenByPage[auxiliaryPage] : false
@@ -581,11 +604,12 @@ export default function AuthorStudio({ onConfigure, openLetter }: { onConfigure:
       scrollPosition.current = list.current.scrollTop
     }
   }
+  const newestMainEvent = mainEvents.reduce((latest, event) => Math.max(latest, event.sequence), 0)
   useLayoutEffect(() => {
     if (!chatVisible) return
     if (follow) scrollToLatest()
     else if (list.current) list.current.scrollTop = scrollPosition.current
-  }, [chatVisible, selectedConversation, latestJob?.status, eventsByJob, follow])
+  }, [chatVisible, selectedConversation, latestJob?.status, eventsByJob, follow, newestMainEvent])
 
   function openConversation(id: string) {
     setRetrySelected(null)
@@ -786,7 +810,7 @@ export default function AuthorStudio({ onConfigure, openLetter }: { onConfigure:
     setControlSection(section)
     selectAuthorPage('controls')
   }
-  const homeTitle = label('home', ['大肥鱼的窝', 'Big Fish’s home', 'Дом Большой Рыбы'][language])
+  const homeTitle = label('home', ['人格主页', 'Persona home', 'Главная автора'][language])
   const controlsTitle = label('permissions', ['权限与控制', 'Permissions and controls', 'Разрешения и управление'][language])
   const writingTitle = label('writingTasks', ['写作任务', 'Writing tasks', 'Задачи написания'][language])
   const dataTitle = ['数据与插件', 'Data and plugins', 'Данные и плагины'][language]
@@ -879,22 +903,26 @@ export default function AuthorStudio({ onConfigure, openLetter }: { onConfigure:
           scrollPosition.current = element.scrollTop
           setFollow(element.scrollHeight - element.clientHeight - element.scrollTop < 60)
         }}>
-          {selectedConversation === mainThreadId && mainThreadId && <AuthorConversationEvents
-            events={mainEvents} onRefresh={refreshMainConversation} onReply={replyToAuthorEvent}
-            onRead={id => ipc.invoke('author-core:main-thread-read', id)}
-            onDecide={request => ipc.invoke('author-core:request-decide', request)}
-            onBook={request => ipc.invoke('author-core:request-book', request)}
-            onOpenSource={source => {
-              if (source.sourceId && source.noteId) setReadingFocus({ sourceId: source.sourceId, noteId: source.noteId })
-              selectAuthorPage('reading')
-            }}
-            onOpenActivity={id => openActivity(id)}
-            onReminder={input => ipc.invoke('author-core:inbox-reminder', input)}
-            onApproveWork={input => ipc.invoke('author-core:proposal-approve', input)}
-            onOpenWork={() => selectAuthorPage('work')} />}
           {!ready && <p role="status" className="author-empty">{label(pollFailed ? 'loadError' : 'loading')}</p>}
-          {ready && selectedJobs.length === 0 && <p className="author-empty"><BookOpen size={24} />{label('emptyConversation')}</p>}
-          {selectedJobs.map(job => {
+          {ready && conversationItems.length === 0 && <p className="author-empty"><BookOpen size={24} />{label('emptyConversation')}</p>}
+          {conversationItems.map(item => {
+            if (item.kind === 'event') return <AuthorConversationCard key={item.event.id} event={item.event}
+              onRefresh={refreshMainConversation} onReply={replyToAuthorEvent}
+              onRead={id => ipc.invoke('author-core:main-thread-read', id)}
+              onDecide={request => ipc.invoke('author-core:request-decide', request)}
+              onBook={request => ipc.invoke('author-core:request-book', request)}
+              onOpenSource={source => {
+                if (source.referenceId) openReference(source.referenceId)
+                else {
+                  if (source.sourceId && source.noteId) setReadingFocus({ sourceId: source.sourceId, noteId: source.noteId })
+                  selectAuthorPage('reading')
+                }
+              }}
+              onOpenActivity={id => openActivity(id)}
+              onReminder={input => ipc.invoke('author-core:inbox-reminder', input)}
+              onApproveWork={input => ipc.invoke('author-core:proposal-approve', input)}
+              onOpenWork={() => selectAuthorPage('work')} />
+            const job = item.job
             const jobLesson = getAuthorLesson(job.lessonId)
             const lessonLabel = jobLesson && job.lessonStage ? `${jobLesson.title} · ${courseLabel(`stages.${job.lessonStage}`)}` : undefined
             return <Turn key={job.id} job={job} events={eventsByJob.get(job.id) ?? emptyEvents}

@@ -50,4 +50,20 @@ describe('author online activity', () => {
     expect(store.reserve('late', 'tasks', '2026-01-01', 1, 1)).toBe(false)
     db.close()
   })
+
+  it('persists 1000 for every autonomy quota and rejects larger values', () => {
+    const db = new Database(':memory:')
+    const store = new AuthorOnlineActivity(db)
+    const { revision: _revision, ...policy } = defaultAuthorAutonomy
+    const limits = {
+      ...policy, dailyTasks: 1000, dailyReadingUnits: 1000, dailyVideos: 1000, dailyModelCalls: 1000,
+    }
+    store.update({ expectedRevision: 0, policy: limits }, 0)
+    for (const field of ['dailyTasks', 'dailyReadingUnits', 'dailyVideos', 'dailyModelCalls'] as const) {
+      expect(() => store.update({ expectedRevision: 1, policy: { ...limits, [field]: 1001 } }, 0))
+        .toThrow('AUTHOR_AUTONOMY_INVALID_POLICY')
+    }
+    expect(store.settings().policy).toEqual({ ...limits, revision: 1 })
+    db.close()
+  })
 })

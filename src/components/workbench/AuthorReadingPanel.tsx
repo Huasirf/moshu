@@ -58,6 +58,8 @@ const strings = {
   importScope: ['阅读时，选定范围内的内容会分段发送给当前人格模型。', 'During reading, selected text is sent in sections to the configured persona model.', 'При чтении выбранный текст передаётся частями настроенной модели автора.'],
   emptyPreview: ['这个 TXT 没有可读内容。', 'This TXT contains no readable text.', 'В этом TXT нет текста для чтения.'],
   enroll: ['加入书架', 'Add to bookshelf', 'Добавить на полку'],
+  enrollAgain: ['重新加入并从头开始', 'Add again and start over', 'Добавить заново и начать сначала'],
+  enrollAgainHint: ['这份 TXT 以前从书架移除过。重新加入将建立新的阅读记录，已删除的进度和笔记不会恢复。', 'This TXT was previously removed. Adding it again creates a new reading record without restoring deleted progress or notes.', 'Этот TXT ранее удалили с полки. При повторном добавлении будет создана новая запись без восстановления удалённых заметок и прогресса.'],
   cancel: ['取消', 'Cancel', 'Отмена'],
   loading: ['正在读取…', 'Loading…', 'Загрузка…'],
   saving: ['正在保存…', 'Saving…', 'Сохранение…'],
@@ -123,7 +125,13 @@ const strings = {
   mutationError: ['操作没有完成，请重试。', 'The operation did not complete. Try again.', 'Не удалось завершить операцию. Повторите попытку.'],
   changedError: ['这条记录已更新，请查看最新状态后重试。', 'This record changed. Review the latest state and try again.', 'Запись изменилась. Проверьте текущее состояние и повторите попытку.'],
   fileError: ['原文件无法读取或内容已变化，请重新定位原 TXT。', 'The original file is unavailable or changed. Locate the original TXT again.', 'Исходный файл недоступен или изменился. Найдите исходный TXT.'],
+  previewExpired: ['所选 TXT 的预览已失效，请重新选择文件。', 'The TXT preview expired. Select the file again.', 'Срок предпросмотра TXT истёк. Выберите файл заново.'],
+  invalidTxt: ['无法将所选文件读作纯文本，请另存为 UTF-8 TXT 后重试。', 'Could not read the selected file as plain text. Save it as a UTF-8 TXT and try again.', 'Не удалось прочитать выбранный файл. Сохраните его как TXT в UTF-8 и повторите попытку.'],
+  largeTxt: ['这个 TXT 超过 32 MiB，请分成多个文件再添加。', 'This TXT exceeds 32 MiB. Split it into smaller files and try again.', 'Размер TXT превышает 32 МиБ. Разделите его на несколько файлов.'],
+  sourceRemoved: ['这份 TXT 之前已从书架移除，请重新选择文件并确认从头建立阅读记录。', 'This TXT was removed from the bookshelf. Select it again and confirm a new reading record.', 'Этот TXT был удалён с полки. Выберите его снова и подтвердите создание новой записи.'],
   modelError: ['请在 API 设置中检查人格作者模型后重试。', 'Check the persona model in API settings and try again.', 'Проверьте модель автора в настройках API и повторите попытку.'],
+  invalidReadingReply: ['模型未能返回可核验的阅读回执。已保留进度，可以继续试学。', 'The model did not return a verifiable reading receipt. Your progress was saved, and you can resume.', 'Модель не вернула проверяемое подтверждение чтения. Прогресс сохранён.'],
+  invalidReadingCoverage: ['模型没有逐段引用当前正文，阅读进度未前进。请重试，或检查日常模型的 JSON 输出和思考额度。', 'The model did not quote each current section. Reading progress was not advanced. Retry, or check the daily model JSON output and thinking budget.', 'Модель не процитировала каждый текущий фрагмент. Прогресс чтения не продвинут. Повторите попытку или проверьте JSON-ответ и лимит рассуждений дневной модели.'],
   studyPlans: ['本书学习计划', 'Study plans', 'Планы обучения'],
   trial12: ['前 12 章试学', 'First 12 chapters', 'Первые 12 глав'],
   full: ['全书学习', 'Whole book', 'Вся книга'],
@@ -148,6 +156,13 @@ function currentRevision(book: ReadingBook): ReadingMutation {
 
 function displayError(cause: unknown): LabelKey {
   const code = String(cause)
+  if (/AUTHOR_READING_SOURCE_REMOVED/u.test(code)) return 'sourceRemoved'
+  if (/AUTHOR_READING_PREVIEW_EXPIRED/u.test(code)) return 'previewExpired'
+  if (/AUTHOR_READING_(?:SOURCE_EMPTY|EMPTY_SOURCE)/u.test(code)) return 'emptyPreview'
+  if (/AUTHOR_READING_SOURCE_TOO_LARGE/u.test(code)) return 'largeTxt'
+  if (/AUTHOR_READING_SOURCE_(?:ENCODING|BINARY|FILE_TYPE)/u.test(code)) return 'invalidTxt'
+  if (/AUTHOR_READING_INVALID_BATCH_COVERAGE/u.test(code)) return 'invalidReadingCoverage'
+  if (/AUTHOR_READING_(?:INVALID_REPLY|INVALID_BATCH_COVERAGE|BAD_EVIDENCE)/u.test(code)) return 'invalidReadingReply'
   if (/(?:REVISION|CONFLICT|STALE)/u.test(code)) return 'changedError'
   if (/(?:SOURCE_(?:CHANGED|MISSING|UNAVAILABLE|READ_FAILED)|ENOENT|REBIND)/u.test(code)) return 'fileError'
   if (/AUTHOR_MODEL/u.test(code)) return 'modelError'
@@ -172,6 +187,7 @@ function ScheduledRunSummary({ book, label, locale }: { book: ReadingBook; label
   else if (run.reason?.startsWith('AUTHOR_READING_SOURCE_')) reason = 'fileError'
   else if (run.reason?.startsWith('AUTHOR_MODEL')) reason = 'modelError'
   else if (run.reason === 'AUTHOR_READING_BAD_EVIDENCE' || run.reason === 'AUTHOR_READING_INVALID_REPLY') reason = 'scheduledEvidence'
+  else if (run.reason === 'AUTHOR_READING_INVALID_BATCH_COVERAGE') reason = 'invalidReadingCoverage'
   return <div className="author-control-muted">
     <p>
       <strong>{label('scheduledLast')}</strong> · {label(scheduledStatus[run.status])}
@@ -207,6 +223,7 @@ function EnrollmentForm({ value, onChange, onSubmit, dismiss, busy, label }: {
   const setRange = (patch: Partial<ReadingRange>) => onChange({ ...value, range: { ...range, ...patch } })
   return <form className="author-control-card author-reading-enrollment" onSubmit={onSubmit}>
     <strong className="author-reading-wrap">{preview.title}</strong>
+    {preview.previouslyRemoved && <p className="author-control-muted">{label('enrollAgainHint')}</p>}
     {preview.chapters.length > 0 ? <>
       <p className="author-control-muted">{label(wholeBook ? 'wholeBook' : 'selectedRange')}</p>
       <label className="author-control-field author-reading-enroll-use">{label('scope')}
@@ -242,7 +259,9 @@ function EnrollmentForm({ value, onChange, onSubmit, dismiss, busy, label }: {
       <p className="author-control-muted">{label('importScope')}</p>
     </> : <p className="author-control-muted">{label('emptyPreview')}</p>}
     <div className="author-control-actions">
-      <Button type="submit" size="sm" disabled={busy || !preview.chapters.length}>{label('enroll')}</Button>
+      <Button type="submit" size="sm" disabled={busy || !preview.chapters.length}>
+        {label(preview.previouslyRemoved ? 'enrollAgain' : 'enroll')}
+      </Button>
       <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={dismiss}>{label('cancel')}</Button>
     </div>
   </form>
@@ -474,7 +493,7 @@ export default function AuthorReadingPanel({
     if (!enrollment) return
     const { preview, range, scheduled } = enrollment
     await mutate(async () => {
-      const result = await enroll({ token: preview.token, ...range, scheduled })
+      const result = await enroll({ token: preview.token, ...range, scheduled, reenrollRemoved: preview.previouslyRemoved })
       if (alive.current) {
         setEnrollment(undefined)
         if (typeof result === 'string') setSelectedId(result)
@@ -590,6 +609,7 @@ export default function AuthorReadingPanel({
               return <div className="author-reading-plan" key={kind}>
                 <div><strong>{label(kind)}</strong>{plan && <span className="author-control-muted"> · {label(planStatusLabels[plan.status])}</span>}</div>
                 {plan && <span className="author-control-muted">{label('planProgress', { done, total })}</span>}
+                {plan?.status === 'failed' && plan.error && !error && <p className="author-control-muted">{label(displayError(plan.error))}</p>}
                 <div className="author-control-actions">
                   {plan?.status === 'running' && pausePlan
                     ? <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => void stopPlan(plan)}>{label('planPause')}</Button>

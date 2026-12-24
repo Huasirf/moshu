@@ -63,6 +63,7 @@ export type ReadingPlanMutation = { id: string; expectedRevision: number }
 export interface ReadingPreview {
   token: string
   title: string
+  previouslyRemoved?: boolean
   chapters: { title: string; startOrdinal: number; endOrdinal: number }[]
 }
 
@@ -121,7 +122,7 @@ export type ReadingStep = ReadingMutation & { requestId: string }
 export type ReadingBatchStep = ReadingStep & { units?: number }
 export type ReadingBatchResult = { requestId: string; readCount: number; targetCount: number; nextOrdinal: number;
   state: ReadingBook['state']; batch: ReadingBatch['status'] }
-export type ReadingEnroll = { token: string; startOrdinal: number; endOrdinal: number; usage: SourceUse; extend?: boolean; scheduled?: boolean }
+export type ReadingEnroll = { token: string; startOrdinal: number; endOrdinal: number; usage: SourceUse; extend?: boolean; scheduled?: boolean; reenrollRemoved?: boolean }
 export type ExperienceFeedback = { id: string; expectedRevision: number; text: string; requestId: string; proposePreference?: boolean }
 
 export interface ExperienceScene {

@@ -119,7 +119,7 @@ describe('author cycle archive inventory', () => {
     new AuthorJobRepository(current)
     new AuthorExperienceRepository(current)
     new AuthorMemoryRepository(current)
-    current.prepare('INSERT INTO author_reading_restrictions VALUES (?, 1, NULL)').run('a'.repeat(64))
+    current.prepare('INSERT INTO author_reading_restrictions(sha256, deleted, usage) VALUES (?, 1, NULL)').run('a'.repeat(64))
     current.prepare(`INSERT INTO author_memory_fingerprint_tombstones
       (authorId,bookId,fingerprint,memoryId,deletedAt) VALUES ('local-author',NULL,?,?,?)`)
       .run('b'.repeat(64), 'deleted-memory', Date.now())

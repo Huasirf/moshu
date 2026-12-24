@@ -15,6 +15,7 @@ import { checkAuthorEnvoy, readAuthorEnvoy, type AuthorEnvoyReadResult } from '.
 import { authorQuotaTime, checkPublicActivityQuery, ensureAuthorQuotaClock } from './author-online-activity'
 import type { VideoDiscoveryOrigin, VideoDiscoveryResult } from '../../src/shared/author-media-connector'
 import type { BilibiliMediaResult } from './author-bilibili-media'
+import { selectBilibiliVideos } from './author-bilibili-study'
 
 const settingsFile = join(MOSHU_HOME, 'author-runtime.json')
 const envoyFile = join(MOSHU_HOME, 'author-envoy.json')
@@ -22,10 +23,27 @@ export const sourceForHost = (host: string): AuthorRuntimeSource =>
   host === 'bilibili.com' || host.endsWith('.bilibili.com') || host === 'b23.tv' ? 'bilibili' : 'web'
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 const allowedModes = ['off', 'link_only', 'search', 'scheduled']
+const conversationModes = ['off', 'link_only', 'search']
 const allowedSources: AuthorRuntimeSource[] = ['web', 'bilibili']
 const allowsEnvoyRead = (settings: AuthorRuntimeSettings) => settings.webAccess !== 'off' && allowedSources.every(source => settings.sources.includes(source))
 type NetworkOperation = AuthorRuntimeSource | 'search' | 'envoy' | 'bilibili-account-subtitles'
 const boundedCode = (value: unknown) => typeof value === 'string' && /^[a-z0-9_]{1,80}$/i.test(value) ? value : null
+const privatePath = /(?:^|[\s/;=:.-])(?:private|token|auth|oauth|signature|session|secret|signed|account)(?:$|[\s/;=:.-])|[\\\p{Cc}]|@/iu
+const publicParameters = new Set(['id', 'article', 'doc', 'page', 'p', 'bvid', 'v', 't'])
+
+export function normalizeConversationUrl(raw: string): string | undefined {
+  try {
+    const url = validatePublicHttpsUrl(raw)
+    const decodedPath = decodeURIComponent(url.pathname)
+    if (url.hostname.endsWith('.') || url.pathname.length > 500 || privatePath.test(decodedPath) || /%[\da-f]{2}/iu.test(decodedPath)) return
+    for (const [key, value] of url.searchParams) {
+      if (!publicParameters.has(key) || !/^[\w.-]{1,64}$/u.test(value) || privatePath.test(value)) return
+    }
+    const video = selectBilibiliVideos([url.href])[0]
+    if (sourceForHost(url.hostname) === 'bilibili' && /^\/video\//.test(url.pathname) && !video) return
+    return video?.url ?? url.href
+  } catch { /* Skip unsafe or unsupported addresses. */ }
+}
 function executableHash(file: string) {
   const stat = statSync(file)
   if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw new Error('envoy_invalid_executable')
@@ -37,13 +55,17 @@ function envoyConfig(): { executable: string; hash: string; version: string } | 
 }
 
 export const defaultAuthorRuntime: AuthorRuntimeSettings = {
-  revision: 0, webAccess: 'link_only', sources: ['web', 'bilibili'], dailyLimit: 20, maxQueries: 3,
+  revision: 0, webAccess: 'link_only', conversationWebAccess: 'off', conversationOutsideWindow: true,
+  sources: ['web', 'bilibili'], dailyLimit: 20, maxQueries: 3,
   maxSources: 5, timeoutSeconds: 120, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   windowStart: '08:00', windowEnd: '22:00', maxVideoFrames: 0, searchProvider: 'auto',
 }
 
 export function validateAuthorRuntime(value: AuthorRuntimePatch['settings']): AuthorRuntimePatch['settings'] {
-  if (!value || !allowedModes.includes(value.webAccess) || !Array.isArray(value.sources) ||
+  if (!value || !allowedModes.includes(value.webAccess) ||
+    (value.conversationWebAccess !== undefined && !conversationModes.includes(value.conversationWebAccess)) ||
+    (value.conversationOutsideWindow !== undefined && typeof value.conversationOutsideWindow !== 'boolean') ||
+    !Array.isArray(value.sources) ||
     value.sources.length > 2 || value.sources.some(source => !allowedSources.includes(source)) ||
     typeof value.windowStart !== 'string' || !timePattern.test(value.windowStart) ||
     typeof value.windowEnd !== 'string' || !timePattern.test(value.windowEnd) ||
@@ -59,7 +81,9 @@ export function validateAuthorRuntime(value: AuthorRuntimePatch['settings']): Au
   catch { throw new Error('AUTHOR_RUNTIME_INVALID_TIME_ZONE') }
   const { webAccess, dailyLimit, maxQueries, maxSources, timeoutSeconds, timeZone, windowStart, windowEnd, maxVideoFrames } = value
   return {
-    webAccess, sources: [...new Set(value.sources)], dailyLimit, maxQueries, maxSources,
+    webAccess, conversationWebAccess: value.conversationWebAccess ?? 'off',
+    conversationOutsideWindow: value.conversationOutsideWindow ?? true,
+    sources: [...new Set(value.sources)], dailyLimit, maxQueries, maxSources,
     timeoutSeconds, timeZone, windowStart, windowEnd, maxVideoFrames, searchProvider: value.searchProvider ?? 'auto',
   }
 }
@@ -151,13 +175,21 @@ type ResearchDispatch = {
   onSearchSent?: (provider: 'brave' | 'bocha') => void
 }
 
+type ConversationDispatch = {
+  jobId: string
+  stepKey: string
+  medium: AuthorRuntimeSource
+  fromSearch?: boolean
+  onActivity: (id: number) => void
+}
+
 export class AuthorRuntimeService {
   private readonly configPath: string
   private readonly reader: Reader
   private readonly searcher: Searcher
   private readonly searchConfigured: (provider: keyof typeof searchProviders) => boolean
   private readonly now: () => number
-  private readonly requests = new Map<AbortController, NetworkOperation>()
+  private readonly requests = new Map<AbortController, { source: NetworkOperation; conversation?: ConversationDispatch }>()
   private closed = false
 
   constructor(private readonly db: Database.Database, options: Options = {}) {
@@ -179,6 +211,13 @@ export class AuthorRuntimeService {
     if (!activityColumns.some(column => column.name === 'researchRunId')) {
       db.exec('ALTER TABLE author_runtime_activity ADD COLUMN researchRunId TEXT')
     }
+    for (const column of ['conversationJobId', 'stepKey']) {
+      if (!activityColumns.some(existing => existing.name === column)) {
+        db.exec(`ALTER TABLE author_runtime_activity ADD COLUMN ${column} TEXT`)
+      }
+    }
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS author_runtime_conversation_step
+      ON author_runtime_activity(conversationJobId, stepKey) WHERE conversationJobId IS NOT NULL`)
   }
 
   settings(): AuthorRuntimeSettings {
@@ -203,21 +242,25 @@ export class AuthorRuntimeService {
     const current = this.settings()
     if (current.revision !== patch?.expectedRevision) throw new Error('AUTHOR_RUNTIME_REVISION_CONFLICT')
     const settings = { ...validateAuthorRuntime(patch.settings), revision: current.revision + 1 }
-    if (this.allowsSearch(settings) && !this.searchConfigured(searchProvider(settings.searchProvider))) {
+    const opensSearch = allowedModes.indexOf(settings.webAccess) > allowedModes.indexOf(current.webAccess) ||
+      settings.searchProvider !== current.searchProvider ||
+      (settings.conversationWebAccess === 'search' && current.conversationWebAccess !== 'search')
+    if (opensSearch && this.allowsSearch(settings) && !this.searchConfigured(searchProvider(settings.searchProvider))) {
       throw new Error('AUTHOR_SEARCH_NOT_CONFIGURED')
     }
     writeJsonFile(this.configPath, settings)
-    for (const [controller, source] of this.requests) {
+    for (const [controller, { source, conversation }] of this.requests) {
       const allowed = source === 'envoy' ? allowsEnvoyRead(settings) : source === 'search' ? this.allowsSearch(settings) :
         settings.sources.includes(source === 'bilibili-account-subtitles' ? 'bilibili' : source)
-      if (settings.webAccess === 'off' || !allowed ||
+      if (conversation || settings.webAccess === 'off' || !allowed ||
         (source === 'search' && settings.searchProvider !== current.searchProvider)) controller.abort()
     }
     return this.state()
   }
 
   activity(): AuthorRuntimeActivity[] {
-    return this.db.prepare(`SELECT id, pluginId, action, status, at, durationMs, host, code, readCount, unreadCount, researchRunId
+    return this.db.prepare(`SELECT id, pluginId, action, status, at, durationMs, host, code, readCount, unreadCount,
+      researchRunId, conversationJobId, stepKey
       FROM author_runtime_activity ORDER BY id DESC LIMIT 120`).all() as AuthorRuntimeActivity[]
   }
 
@@ -268,6 +311,27 @@ export class AuthorRuntimeService {
     return settings.webAccess === 'search' || settings.webAccess === 'scheduled'
   }
 
+  conversationBlock(settings: AuthorRuntimeSettings, medium: AuthorRuntimeSource, search: boolean, checkQuota = false) {
+    if (this.closed || this.settings().revision !== settings.revision) return 'AUTHOR_CHAT_POLICY_CHANGED'
+    if (!settings.conversationWebAccess || settings.conversationWebAccess === 'off' || settings.webAccess === 'off' ||
+      !settings.sources.includes(medium) || search && (settings.conversationWebAccess !== 'search' || !this.allowsSearch(settings))) {
+      return 'AUTHOR_NETWORK_NOT_ALLOWED'
+    }
+    if (settings.conversationOutsideWindow === false) {
+      const { timeZone, windowStart, windowEnd } = settings
+      const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .format(this.now())
+      const within = windowStart <= windowEnd ? time >= windowStart && time <= windowEnd : time >= windowStart || time <= windowEnd
+      if (!within) return 'AUTHOR_RESEARCH_OUTSIDE_WINDOW'
+    }
+    if (search && !this.searchConfigured(searchProvider(settings.searchProvider))) return 'AUTHOR_SEARCH_NOT_CONFIGURED'
+    if (checkQuota && this.used(this.quotaDay(settings)) >= settings.dailyLimit) return 'AUTHOR_NETWORK_QUOTA'
+    if (checkQuota && search && searchProvider(settings.searchProvider) === 'bocha' && this.bochaUsed(this.now()) >= bochaMonthlyLimit) {
+      return 'AUTHOR_SEARCH_MONTHLY_QUOTA'
+    }
+    return null
+  }
+
   private plugin(id: string, settings = this.settings()): AuthorRuntimePlugin {
     const descriptor = descriptors.find(plugin => plugin.id === id)
     if (!descriptor) throw new Error('AUTHOR_RUNTIME_UNKNOWN_PLUGIN')
@@ -300,26 +364,30 @@ export class AuthorRuntimeService {
     researchRunId?: string;
     dispatch?: ResearchDispatch;
     searchProvider?: 'brave' | 'bocha';
+    conversation?: ConversationDispatch;
     result: (value: T) => { status: AuthorRuntimeActivity['status']; code?: string | null; readCount?: number; unreadCount?: number };
   }, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (this.closed) throw new Error('AUTHOR_RUNTIME_CLOSED')
-    const { pluginId, source, action, host, settings, signal } = options
+    const { pluginId, source, action, host, settings, signal, conversation } = options
     const at = this.now()
     signal.throwIfAborted()
     const reserve = this.db.transaction(() => {
       if (this.closed) throw new Error('AUTHOR_RUNTIME_CLOSED')
+      if (conversation && this.db.prepare('SELECT 1 FROM author_runtime_activity WHERE conversationJobId = ? AND stepKey = ?')
+        .get(conversation.jobId, conversation.stepKey)) throw new Error('AUTHOR_CHAT_STEP_ALREADY_RUN')
       const accounting = authorQuotaTime(this.db, settings.timeZone, at)
       const { day: quotaDay } = accounting
-      let code: string | null = null
+      let code: string | null = conversation
+        ? this.conversationBlock(settings, conversation.medium, action === 'chat-search' || Boolean(conversation.fromSearch)) : null
       let extraReserved = false
-      if (!options.allowed) code = 'AUTHOR_NETWORK_NOT_ALLOWED'
-      else if (pluginId === 'search' && host === bochaHost && this.bochaUsed(at) >= bochaMonthlyLimit) {
+      if (!options.allowed) code ??= 'AUTHOR_NETWORK_NOT_ALLOWED'
+      else if (!code && pluginId === 'search' && host === bochaHost && this.bochaUsed(at) >= bochaMonthlyLimit) {
         code = 'AUTHOR_SEARCH_MONTHLY_QUOTA'
-      } else if (action === 'discover-search' && this.db.prepare(
+      } else if (!code && action === 'discover-search' && this.db.prepare(
         "SELECT 1 FROM author_runtime_activity WHERE action = 'discover-search' AND quotaDay = ? LIMIT 1",
       ).get(quotaDay)) {
         code = 'bili_discovery_search_daily_limit'
-      } else if (pluginId === 'search' && action === 'autonomous-search') {
+      } else if (!code && pluginId === 'search' && action === 'autonomous-search') {
         const { queriesToday, queriesThisMonth } = this.autonomousBudget(settings, at)
         if (queriesThisMonth >= AUTONOMOUS_RESEARCH_LIMITS.queriesPerMonth) code = 'AUTHOR_AUTONOMOUS_MONTHLY_QUOTA'
         else if (queriesToday >= AUTONOMOUS_RESEARCH_LIMITS.queriesPerDay) {
@@ -339,15 +407,17 @@ export class AuthorRuntimeService {
         if (options.searchProvider) options.dispatch?.onSearchSent?.(options.searchProvider)
       }
       const { lastInsertRowid } = this.db.prepare(`INSERT INTO author_runtime_activity
-        (pluginId, action, status, at, host, code, quotaDay, researchRunId) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        (pluginId, action, status, at, host, code, quotaDay, researchRunId, conversationJobId, stepKey)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(pluginId, action, code ? 'blocked' : 'running', code ? at : accounting.at,
-          host, code, code ? null : quotaDay, options.researchRunId ?? null)
+          host, code, code ? null : quotaDay, options.researchRunId ?? null, conversation?.jobId ?? null, conversation?.stepKey ?? null)
       return { code, id: lastInsertRowid }
     })
     const row = reserve.immediate()
+    conversation?.onActivity(Number(row.id))
     if (row.code) throw new Error(row.code)
     const local = new AbortController()
-    this.requests.set(local, source)
+    this.requests.set(local, { source, conversation })
     const timeout = AbortSignal.timeout(settings.timeoutSeconds * 1000)
     const combined = AbortSignal.any([signal, local.signal, timeout])
     const record = (status: AuthorRuntimeActivity['status'], code?: string | null, read = 0, unread = 0) =>
@@ -368,13 +438,14 @@ export class AuthorRuntimeService {
     } finally { this.requests.delete(local) }
   }
 
-  read(url: string, signal: AbortSignal, action = 'read', pinned?: AuthorRuntimeSettings, researchRunId?: string) {
+  read(url: string, signal: AbortSignal, action = 'read', pinned?: AuthorRuntimeSettings, researchRunId?: string,
+    conversation?: ConversationDispatch) {
     const host = new URL(url).hostname
     const source = sourceForHost(host)
     const current = this.settings()
     const settings = pinned ?? current
     return this.monitor<Awaited<ReturnType<Reader>>>({
-      pluginId: source === 'bilibili' ? 'bilibili-reader' : 'web-reader', source, action, host, researchRunId,
+      pluginId: source === 'bilibili' ? 'bilibili-reader' : 'web-reader', source, action, host, researchRunId, conversation,
       allowed: settings.webAccess !== 'off' && current.webAccess !== 'off' &&
         settings.sources.includes(source) && current.sources.includes(source), settings, signal,
       result: value => {
@@ -384,25 +455,41 @@ export class AuthorRuntimeService {
       },
     }, readSignal => this.reader({ url }, {
       signal: readSignal, allowUrl: next => settings.sources.includes(sourceForHost(next.hostname)) &&
-        this.settings().sources.includes(sourceForHost(next.hostname)),
+        this.settings().sources.includes(sourceForHost(next.hostname)) && (!conversation ||
+          Boolean(normalizeConversationUrl(next.href)) && sourceForHost(next.hostname) === conversation.medium &&
+          !this.conversationBlock(settings, conversation.medium, Boolean(conversation.fromSearch))),
       includeLinks: action === 'autonomous-read',
     }))
   }
 
   search(query: string, signal: AbortSignal, action = 'search', pinned?: AuthorRuntimeSettings, researchRunId?: string,
-    dispatch?: ResearchDispatch) {
+    dispatch?: ResearchDispatch, conversation?: ConversationDispatch) {
     const current = this.settings()
     const settings = pinned ?? current
     const provider = searchProvider(settings.searchProvider)
     if (researchRunId) checkPublicActivityQuery(query)
     return this.monitor<string[]>({
       pluginId: 'search', source: 'search', action, host: new URL(searchProviders[provider].url).hostname, settings, signal, researchRunId,
-      dispatch, searchProvider: provider,
+      dispatch, searchProvider: provider, conversation,
       allowed: (this.allowsSearch(current) && this.allowsSearch(settings) ||
         (action === 'check' && current.webAccess !== 'off')) && this.searchConfigured(provider) &&
         provider === searchProvider(current.searchProvider),
       result: () => ({ status: 'ok' }),
     }, searchSignal => this.searcher(query, searchSignal, provider))
+  }
+
+  /** Foreground chat search. It uses the same quota ledger as scheduled research. */
+  searchConversation(query: string, settings: AuthorRuntimeSettings, signal: AbortSignal, step: ConversationDispatch) {
+    checkPublicActivityQuery(query)
+    const qualified = step.medium === 'bilibili' ? `${query} site:bilibili.com` : query
+    return this.search(qualified, signal, 'chat-search', settings, undefined, undefined, step)
+  }
+
+  /** Foreground chat read. The caller must have obtained the URL from the user or search results. */
+  readConversation(url: string, settings: AuthorRuntimeSettings, signal: AbortSignal, step: ConversationDispatch) {
+    const safe = normalizeConversationUrl(url)
+    if (!safe || sourceForHost(new URL(safe).hostname) !== step.medium) throw new Error('AUTHOR_CHAT_UNSAFE_URL')
+    return this.read(safe, signal, 'chat-read', settings, undefined, step)
   }
 
   readBilibiliSubtitles(signal: AbortSignal, useAccount: boolean, operation: (signal: AbortSignal) => Promise<BilibiliSubtitleResult>,
@@ -480,11 +567,11 @@ export class AuthorRuntimeService {
 
   disableEnvoy() {
     rmSync(envoyFile, { force: true })
-    for (const [controller, source] of this.requests) if (source === 'envoy') controller.abort()
+    for (const [controller, { source }] of this.requests) if (source === 'envoy') controller.abort()
   }
 
   disconnectBilibiliAccount() {
-    for (const [controller, source] of this.requests) if (source === 'bilibili-account-subtitles') controller.abort()
+    for (const [controller, { source }] of this.requests) if (source === 'bilibili-account-subtitles') controller.abort()
   }
 
   private envoyExecutable() {

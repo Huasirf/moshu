@@ -154,7 +154,7 @@ describe('isolated author cycle learning migration', () => {
       VALUES ('other-book',?,'other.txt','trial',1,1,1,1,'completed',0)`).run(bookSha)
     expect(migration.preview(sourcePath, { expectedSourceCycle: sourceCycle, targetCycle }).blocked).toBe(true)
     target.prepare('DELETE FROM author_reading_sources').run()
-    target.prepare("INSERT INTO author_reading_restrictions VALUES (?,0,'private')").run(bookSha)
+    target.prepare("INSERT INTO author_reading_restrictions(sha256, deleted, usage) VALUES (?,0,'private')").run(bookSha)
     expect(migration.preview(sourcePath, { expectedSourceCycle: sourceCycle, targetCycle }).problems).toContain('source:source-private')
     target.prepare('DELETE FROM author_reading_restrictions').run()
     target.prepare(`INSERT INTO author_memory_fingerprint_tombstones VALUES ('local-author',NULL,?,'revoked',1)`)

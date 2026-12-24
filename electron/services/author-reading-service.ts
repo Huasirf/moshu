@@ -149,9 +149,16 @@ function parseNotes(parsed: { notes?: unknown; updates?: unknown }, body: string
 
 function readWindowCoverage(raw: string, units: AuthorReadingUnit[], bodies: string[], repair: boolean, receiptOnly?: boolean) {
   const parsed = parseModelJson(raw)
-  const read = receiptOnly
-    ? parsed && typeof parsed === 'object' && Object.keys(parsed).length === 2 ? [[parsed.ordinal, parsed.quote]] : null
-    : parsed?.read
+  const rawRead = parsed?.read
+  const normalizedRead = Array.isArray(rawRead)
+    ? rawRead.map((entry: unknown) => Array.isArray(entry) ? entry
+      : entry && typeof entry === 'object' ? [(entry as { ordinal?: unknown }).ordinal, (entry as { quote?: unknown }).quote] : entry)
+    : rawRead && typeof rawRead === 'object'
+      ? Object.entries(rawRead).map(([ordinal, quote]) => [Number(ordinal), quote])
+      : null
+  const read = receiptOnly && parsed && typeof parsed === 'object'
+    ? Object.hasOwn(parsed, 'ordinal') && Object.hasOwn(parsed, 'quote') ? [[parsed.ordinal, parsed.quote]] : normalizedRead
+    : normalizedRead
   if (!Array.isArray(read) || read.length !== units.length ||
     units.some((unit, i) => {
       const entry = read[i]
@@ -163,7 +170,7 @@ function readWindowCoverage(raw: string, units: AuthorReadingUnit[], bodies: str
   }
   const findings = new Map<number, { notes: ModelNote[]; updates: ModelNote[] }>()
   if (receiptOnly) {
-    if (!Object.hasOwn(parsed, 'ordinal') || !Object.hasOwn(parsed, 'quote')) throw new Error('AUTHOR_READING_INVALID_BATCH_COVERAGE')
+    if (!Object.hasOwn(parsed, 'ordinal') && !normalizedRead) throw new Error('AUTHOR_READING_INVALID_BATCH_COVERAGE')
     return findings
   }
   if (!Array.isArray(parsed.findings) || parsed.findings.length > 3) throw new Error('AUTHOR_READING_INVALID_REPLY')
@@ -204,7 +211,9 @@ function classifyReading(policy: AuthorLearningPolicy, decisions: ReadingDecisio
 }
 
 export class AuthorReadingService {
-  private readonly previews = new Map<string, { index: AuthorReadingIndex; path: string; sender: number; expires: number }>()
+  private readonly previews = new Map<string, {
+    index: AuthorReadingIndex; path: string; sender: number; expires: number; previouslyRemoved: boolean
+  }>()
   private readonly running = new Map<string, AbortController>()
   private readonly fullStudies = new Map<string, AbortController>()
   private readonly planRuns = new Map<string, AbortController>()
@@ -230,27 +239,30 @@ export class AuthorReadingService {
   }
 
   async preview(path: string, sender: number): Promise<ReadingPreview> {
-    const index = await indexReadingSource(path, AbortSignal.timeout(30_000))
+    const signal = AbortSignal.timeout(30_000)
+    let index = await indexReadingSource(path, signal)
+    if (this.closed) throw new Error('AUTHOR_STUDIO_CLOSED')
+    const { previouslyRemoved, preserveChapterBreaks } = this.repository.enrollmentStatus(index)
+    if (preserveChapterBreaks) {
+      const previous = await indexReadingSource(path, signal, { preserveChapterBreaks: true })
+      if (previous.sha256 !== index.sha256) throw new Error('AUTHOR_READING_SOURCE_CHANGED')
+      index = previous
+    }
     if (this.closed) throw new Error('AUTHOR_STUDIO_CLOSED')
     const token = randomUUID()
     const now = Date.now()
     for (const [key, value] of this.previews) if (value.expires < now || value.sender === sender) this.previews.delete(key)
-    this.previews.set(token, { index, path, sender, expires: now + 15 * 60_000 })
+    this.previews.set(token, { index, path, sender, expires: now + 15 * 60_000, previouslyRemoved })
     const chapters: ReadingPreview['chapters'] = []
     for (const unit of index.units) {
       if (chapters.length < unit.chapterOrdinal) chapters.push({ title: unit.title, startOrdinal: unit.ordinal, endOrdinal: unit.ordinal })
       else chapters.at(-1)!.endOrdinal = unit.ordinal
     }
-    return { token, title: index.title, chapters }
+    return { token, title: index.title, chapters, ...(previouslyRemoved ? { previouslyRemoved } : {}) }
   }
 
   enroll(input: ReadingEnroll, sender: number) {
-    const preview = this.previews.get(input?.token)
-    if (!preview || preview.sender !== sender || preview.expires < Date.now()) throw new Error('AUTHOR_READING_PREVIEW_EXPIRED')
-    const id = this.repository.enroll(preview.index, input)
-    this.bindPath(id, preview.path)
-    this.previews.delete(input.token)
-    return id
+    return this.enrollApproved(input, sender, enroll => enroll())
   }
 
   enrollApproved<T>(input: ReadingEnroll, sender: number, approve: (enroll: () => string) => T) {
@@ -261,11 +273,13 @@ export class AuthorReadingService {
     let pathBound = false
     try {
       const result = approve(() => {
-        sourceId = this.repository.enroll(preview.index, input)
-        previousPath = this.paths[sourceId]
-        this.bindPath(sourceId, preview.path)
-        pathBound = true
-        return sourceId
+        if (input.reenrollRemoved === true && !preview.previouslyRemoved) throw new Error('AUTHOR_READING_PREVIEW_EXPIRED')
+        return this.repository.enroll(preview.index, input, id => {
+          sourceId = id
+          previousPath = this.paths[id]
+          this.bindPath(id, preview.path)
+          pathBound = true
+        })
       })
       this.previews.delete(input.token)
       return result

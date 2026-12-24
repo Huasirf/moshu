@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3'
-import type {
-  AuthorActivityDetail, AuthorActivityEvent, AuthorActivityEventDraft, AuthorActivityPage, AuthorActivityQuery,
-  AuthorActivityStatus, AuthorActivitySummary, AuthorAutonomyPatch, AuthorAutonomyPolicy, AuthorAutonomyUsage,
+import {
+  AUTHOR_AUTONOMY_QUOTA_MAX, type AuthorActivityDetail, type AuthorActivityEvent, type AuthorActivityEventDraft,
+  type AuthorActivityPage, type AuthorActivityQuery, type AuthorActivityStatus, type AuthorActivitySummary,
+  type AuthorAutonomyPatch, type AuthorAutonomyPolicy, type AuthorAutonomyUsage,
 } from '../../src/shared/author-research'
 import { validatePublicHttpsUrl } from '../../author-core/reading.mjs'
 import { selectBilibiliVideos } from './author-bilibili-study'
@@ -176,10 +177,10 @@ export class AuthorOnlineActivity {
       (value.readHotComments !== undefined && typeof value.readHotComments !== 'boolean') ||
       !Array.isArray(value.videoQueue) || value.videoQueue.length > 30 ||
       value.videoQueue.some(item => typeof item !== 'string' || !selectBilibiliVideos([item]).length) ||
-      resourceKeys.some((resource, index) => {
-        const count = [value.dailyTasks, value.dailyReadingUnits, value.dailyVideos, value.dailyModelCalls][index]
-        return Boolean(resource) && (!Number.isSafeInteger(count) || count < 0 || count > [24, 12, 12, 32][index])
-      })) throw new Error('AUTHOR_AUTONOMY_INVALID_POLICY')
+      [value.dailyTasks, value.dailyReadingUnits, value.dailyVideos, value.dailyModelCalls].some(count =>
+        !Number.isSafeInteger(count) || count < 0 || count > AUTHOR_AUTONOMY_QUOTA_MAX)) {
+      throw new Error('AUTHOR_AUTONOMY_INVALID_POLICY')
+    }
     return this.db.transaction(() => {
       const current = this.settings()
       if (input.expectedRevision !== current.policy.revision) throw new Error('AUTHOR_AUTONOMY_REVISION_CONFLICT')

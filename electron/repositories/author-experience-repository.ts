@@ -55,7 +55,7 @@ const schema = `
     requestId TEXT PRIMARY KEY, digest TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS author_reading_restrictions (
-    sha256 TEXT PRIMARY KEY, deleted INTEGER NOT NULL, usage TEXT
+    sha256 TEXT PRIMARY KEY, deleted INTEGER NOT NULL, usage TEXT, reenrolledSourceId TEXT
   );
   CREATE TABLE IF NOT EXISTS author_snapshot_experiences (
     snapshotId TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -92,6 +92,7 @@ export class AuthorExperienceRepository {
     db.transaction(() => {
       const hadScheduleRuns = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'author_reading_schedule_runs'").get()
       db.exec(schema)
+      if (!this.hasReenrollmentColumn(db)) db.exec('ALTER TABLE author_reading_restrictions ADD COLUMN reenrolledSourceId TEXT')
       this.discoverSkippedUnits()
       if (!hadScheduleRuns) {
         db.exec(`INSERT OR IGNORE INTO author_reading_schedule_runs (day, sourceId, status)
@@ -313,22 +314,48 @@ export class AuthorExperienceRepository {
     return row && JSON.parse(row.content)
   }
 
-  enroll(index: AuthorReadingIndex, input: ReadingEnroll) {
+  private sourceByDigest(sha256: string) {
+    return this.db.prepare('SELECT * FROM author_reading_sources WHERE sha256 = ?').get(sha256) as Source | undefined
+  }
+
+  enrollmentStatus(index: AuthorReadingIndex) {
+    const existing = this.sourceByDigest(index.sha256)
+    if (!existing) {
+      const removed = this.db.prepare('SELECT 1 FROM author_reading_restrictions WHERE sha256 = ? AND deleted = 1')
+        .get(index.sha256)
+      return { previouslyRemoved: Boolean(removed), preserveChapterBreaks: false }
+    }
+    return { previouslyRemoved: false, preserveChapterBreaks: !this.matchesSourceIndex(existing, index) }
+  }
+
+  private matchesSourceIndex(source: Source, index: AuthorReadingIndex) {
+    return [source.startOrdinal, source.endOrdinal].every(ordinal => {
+      const stored = this.unit(source.id, ordinal)
+      const incoming = index.units[ordinal - 1]
+      return stored && incoming && stored.start === incoming.start && stored.hash === incoming.hash &&
+        stored.chapterOrdinal === incoming.chapterOrdinal && stored.title === incoming.title
+    })
+  }
+
+  enroll(index: AuthorReadingIndex, input: ReadingEnroll, onEnroll?: (sourceId: string) => void) {
     const { startOrdinal, endOrdinal, usage } = input
     if (!Number.isSafeInteger(startOrdinal) || !Number.isSafeInteger(endOrdinal) || startOrdinal < 1 ||
       endOrdinal < startOrdinal || endOrdinal > index.units.length || !validSourceUse(usage) ||
       input.extend !== undefined && typeof input.extend !== 'boolean' ||
-      input.scheduled !== undefined && typeof input.scheduled !== 'boolean') {
+      input.scheduled !== undefined && typeof input.scheduled !== 'boolean' ||
+      input.reenrollRemoved !== undefined && typeof input.reenrollRemoved !== 'boolean') {
       throw new Error('AUTHOR_READING_INVALID_RANGE')
     }
     return this.db.transaction(() => {
-      if (this.db.prepare('SELECT 1 FROM author_reading_restrictions WHERE sha256 = ? AND deleted = 1').get(index.sha256)) {
+      const existing = this.sourceByDigest(index.sha256)
+      const restriction = this.db.prepare('SELECT reenrolledSourceId FROM author_reading_restrictions WHERE sha256 = ? AND deleted = 1')
+        .get(index.sha256) as { reenrolledSourceId: string | null } | undefined
+      if (restriction && (existing ? existing.id !== restriction.reenrolledSourceId : !input.reenrollRemoved)) {
         throw new Error('AUTHOR_READING_SOURCE_REMOVED')
       }
-      const existing = this.db.prepare('SELECT * FROM author_reading_sources WHERE sha256 = ?')
-        .get(index.sha256) as Source | undefined
       if (existing) {
         if (input.extend) this.extend(existing, index, input)
+        onEnroll?.(existing.id)
         return existing.id
       }
       const id = randomUUID()
@@ -337,6 +364,10 @@ export class AuthorExperienceRepository {
         .run(id, index.sha256, index.title, usage, startOrdinal, startOrdinal, endOrdinal, Number(input.scheduled === true))
       const insert = this.db.prepare('INSERT INTO author_reading_units VALUES (?, ?, ?)')
       for (const unit of index.units.slice(startOrdinal - 1, endOrdinal)) insert.run(id, unit.ordinal, JSON.stringify(unit))
+      // Keep the deletion as a restriction on every earlier source ID.
+      if (restriction) this.db.prepare('UPDATE author_reading_restrictions SET reenrolledSourceId = ?, usage = NULL WHERE sha256 = ?')
+        .run(id, index.sha256)
+      onEnroll?.(id)
       return id
     }).immediate()
   }
@@ -347,6 +378,7 @@ export class AuthorExperienceRepository {
       throw new Error('AUTHOR_READING_EXTENSION_CONFLICT')
     }
     if (source.endOrdinal === input.endOrdinal) return
+    if (!this.matchesSourceIndex(source, index)) throw new Error('AUTHOR_READING_SOURCE_CHANGED')
     const insert = this.db.prepare('INSERT INTO author_reading_units VALUES (?, ?, ?)')
     for (const unit of index.units.slice(source.endOrdinal, input.endOrdinal)) {
       insert.run(source.id, unit.ordinal, JSON.stringify(unit))
@@ -631,8 +663,9 @@ export class AuthorExperienceRepository {
       this.pause(input)
       this.db.prepare('UPDATE author_reading_sources SET usage = ?, revision = ? WHERE id = ?').run(input.usage, row.revision + 1, row.id)
       if (useLevel[input.usage] < useLevel[row.usage]) {
-        this.db.prepare(`INSERT INTO author_reading_restrictions VALUES (?, 0, ?)
-          ON CONFLICT(sha256) DO UPDATE SET usage = excluded.usage WHERE deleted = 0`).run(row.sha256, input.usage)
+        this.db.prepare(`INSERT INTO author_reading_restrictions(sha256, deleted, usage) VALUES (?, 0, ?)
+          ON CONFLICT(sha256) DO UPDATE SET usage = excluded.usage WHERE deleted = 0 OR reenrolledSourceId = ?`)
+          .run(row.sha256, input.usage, row.id)
         this.db.prepare('DELETE FROM author_snapshot_experiences WHERE id IN (SELECT id FROM author_experience_versions WHERE sourceId = ?)').run(row.id)
       }
       onCommit?.()
@@ -642,8 +675,8 @@ export class AuthorExperienceRepository {
   remove(input: ReadingMutation, onCommit?: () => void) {
     this.db.transaction(() => {
       const row = this.current(input)
-      this.db.prepare(`INSERT INTO author_reading_restrictions VALUES (?, 1, NULL)
-        ON CONFLICT(sha256) DO UPDATE SET deleted = 1, usage = NULL`).run(row.sha256)
+      this.db.prepare(`INSERT INTO author_reading_restrictions(sha256, deleted, usage) VALUES (?, 1, NULL)
+        ON CONFLICT(sha256) DO UPDATE SET deleted = 1, usage = NULL, reenrolledSourceId = NULL`).run(row.sha256)
       this.erase(row.id)
       onCommit?.()
     }).immediate()
@@ -659,20 +692,31 @@ export class AuthorExperienceRepository {
     this.db.prepare('DELETE FROM author_reading_sources WHERE id = ?').run(id)
   }
 
+  private hasReenrollmentColumn(db: Database.Database) {
+    return (db.pragma('table_info(author_reading_restrictions)') as { name: string }[])
+      .some(column => column.name === 'reenrolledSourceId')
+  }
+
   replayRestrictions(live: Database.Database) {
-    const rows = live.prepare('SELECT sha256, deleted, usage FROM author_reading_restrictions').all() as
-      { sha256: string; deleted: number; usage: SourceUse | null }[]
+    const sourceIdColumn = this.hasReenrollmentColumn(live) ? 'reenrolledSourceId' : 'NULL AS reenrolledSourceId'
+    const rows = live.prepare(`SELECT sha256, deleted, usage, ${sourceIdColumn} FROM author_reading_restrictions`).all() as
+      { sha256: string; deleted: number; usage: SourceUse | null; reenrolledSourceId: string | null }[]
     for (const row of rows) {
-      const source = this.db.prepare('SELECT * FROM author_reading_sources WHERE sha256 = ?').get(row.sha256) as Source | undefined
-      if (source && row.deleted) this.erase(source.id)
-      if (source && row.usage && useLevel[row.usage] < useLevel[source.usage]) {
-        this.db.prepare('UPDATE author_reading_sources SET usage = ?, revision = revision + 1 WHERE id = ?').run(row.usage, source.id)
-        this.db.prepare('DELETE FROM author_snapshot_experiences WHERE id IN (SELECT id FROM author_experience_versions WHERE sourceId = ?)').run(source.id)
+      const source = this.sourceByDigest(row.sha256)
+      const permitted = !row.deleted || Boolean(source && source.id === row.reenrolledSourceId)
+      if (source) {
+        if (!permitted) this.erase(source.id)
+        else if (row.usage && useLevel[row.usage] < useLevel[source.usage]) {
+          this.db.prepare('UPDATE author_reading_sources SET usage = ?, revision = revision + 1 WHERE id = ?').run(row.usage, source.id)
+          this.db.prepare('DELETE FROM author_snapshot_experiences WHERE id IN (SELECT id FROM author_experience_versions WHERE sourceId = ?)').run(source.id)
+        }
       }
-      this.db.prepare(`INSERT INTO author_reading_restrictions VALUES (?, ?, ?)
+      this.db.prepare(`INSERT INTO author_reading_restrictions(sha256, deleted, usage, reenrolledSourceId) VALUES (?, ?, ?, ?)
         ON CONFLICT(sha256) DO UPDATE SET deleted = max(deleted, excluded.deleted),
-        usage = CASE WHEN deleted = 1 OR excluded.deleted = 1 OR usage = 'private' THEN usage ELSE excluded.usage END`)
-        .run(row.sha256, row.deleted, row.usage)
+        reenrolledSourceId = CASE WHEN excluded.deleted = 1 THEN excluded.reenrolledSourceId ELSE reenrolledSourceId END,
+        usage = CASE WHEN excluded.deleted = 1 THEN excluded.usage
+          WHEN deleted = 1 OR usage = 'private' THEN usage ELSE excluded.usage END`)
+        .run(row.sha256, row.deleted, permitted ? row.usage : null, permitted ? row.reenrolledSourceId : null)
     }
     return rows.length
   }

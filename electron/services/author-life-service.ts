@@ -178,7 +178,7 @@ export class AuthorLifeService {
       const activity = run.activityId && this.options.wakeActivity(run.activityId)
       const allowed = run.appointmentId ? automaticEnabled && settings.appointmentsEnabled : settings.manualEnabled
       if (activity && activity.status !== 'running') {
-        this.repository.finishWake(run.requestId, activity.status === 'completed' ? 'completed'
+        this.repository.finishWake(run.requestId, activity.status === 'completed' || activity.code === 'author_chose_rest' ? 'completed'
           : ['cancelled', 'interrupted'].includes(activity.status) ? 'cancelled' : 'failed', now, activity.code ?? undefined)
       } else if (!activity || !allowed) {
         if (run.activityId) this.options.cancelWakeActivity?.(run.activityId)

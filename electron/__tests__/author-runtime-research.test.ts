@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthorRuntimeService, defaultAuthorRuntime } from '../services/author-runtime-service'
 import { AuthorResearchService, type AuthorResearchOptions } from '../services/author-research-service'
 import { defaultAuthorAutonomy } from '../services/author-online-activity'
+import { AuthorConversationRepository } from '../repositories/author-conversation-repository'
 import { selectBilibiliVideos } from '../services/author-bilibili-study'
 import type { BilibiliSubtitleInput, BilibiliSubtitleResult } from '../services/author-bilibili-subtitles'
 
@@ -660,6 +661,127 @@ describe('author network and research', () => {
         '请求日常模型选择回合行动', '核心选择查网页', '按兴趣选择近期较少涉及的主题',
       ])
       expect(detail.events.filter(event => event.type === 'model').map(event => event.phase)).toEqual(['requested', 'returned'])
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each([
+    ['manual', 'share', 'distinguishes two roles', true],
+    ['free', 'share', 'distinguishes two roles', true],
+    ['free', 'none', 'distinguishes two roles', false],
+    ['manual', 'share', 'not present in the observed text', false],
+  ])('lets a %s wake browse and validates optional outreach (%s, %s)', async (trigger, kind, quote, delivered) => {
+    vi.useFakeTimers()
+    try {
+      const conversation = new AuthorConversationRepository(db, 'local-author')
+      const saveFindings = vi.fn<NonNullable<AuthorResearchOptions['saveFindings']>>(() => ['fixture-note'])
+      const chooseActivity = vi.fn(async () => '{"action":"web"}')
+      const summarize = vi.fn<NonNullable<AuthorResearchOptions['summarize']>>(async () =>
+        JSON.stringify({ findings: [{ ...JSON.parse(validSummary).findings[0], quote }],
+          outreach: { kind, findingIndex: 0, text: '我读到了一处有意思的职责区分。' } }))
+      const proactiveMessage = vi.fn<NonNullable<AuthorResearchOptions['proactiveMessage']>>(({
+        activityId, text, topic, timeZone, evidence, referenceIds,
+      }) => {
+        return conversation.appendProactive({ activityId, text, topic, timeZone,
+          evidence: [{ referenceId: referenceIds[0], locator: evidence?.locator }] },
+        { enabled: true, dailyLimit: 2, quietHours: 6 })?.id
+      })
+      const proactiveMessageCommitted = vi.fn((eventId: string) => {
+        expect(conversation.get(eventId)?.text).toBe('我读到了一处有意思的职责区分。')
+      })
+      const { service } = enableChoiceRound({ chooseActivity, hasLocalStudy: () => false, summarize,
+        saveFindings, proactiveMessage, proactiveMessageCommitted })
+      search.mockResolvedValueOnce(['https://example.com/article'])
+      read.mockResolvedValueOnce(studyReceipt)
+      if (trigger === 'manual') {
+        const input = { requestId: 'manual-proactive', mode: 'available' as const }
+        const wake = service.wake(input)
+        expect(wake.status).toBe('started')
+        expect(service.wake(input)).toEqual(wake)
+      }
+      await vi.advanceTimersByTimeAsync(trigger === 'manual' ? 0 : 11 * 60_000)
+      const [activity] = service.activityPage({}).items
+      expect(chooseActivity).toHaveBeenCalledOnce()
+      expect(search).toHaveBeenCalledOnce()
+      expect(summarize).toHaveBeenCalledWith(expect.objectContaining({ proactive: true }), expect.any(AbortSignal))
+      expect(saveFindings).toHaveBeenCalledWith(expect.any(String), expect.any(Array), activity.id, { suppressLegacyMail: true })
+      expect(proactiveMessage).toHaveBeenCalledTimes(Number(delivered))
+      expect(proactiveMessageCommitted).toHaveBeenCalledTimes(Number(delivered))
+      const messages = conversation.page().events
+      expect(messages).toHaveLength(Number(delivered))
+      const detail = service.activityDetail(activity.id)!
+      expect(detail).toMatchObject({ kind: 'web', trigger, status: 'completed' })
+      expect(detail.events.filter(event => event.type === 'message')).toEqual(messages.map(({ id }) => expect.objectContaining({ id })))
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(['allowed', 'exhausted', 'revoked'] as const)('offers non-network mail with the final model call only if deliverable (%s)', async policyState => {
+    vi.useFakeTimers()
+    try {
+      const conversation = new AuthorConversationRepository(db, 'local-author')
+      const currentPolicy = { enabled: true, dailyLimit: 1, quietHours: 0 }
+      if (policyState === 'exhausted') {
+        const prior = conversation.appendProactive({
+          activityId: 'prior-mail', text: '之前的问候。', evidence: [], timeZone: 'Asia/Shanghai',
+          at: Date.parse('2026-07-02T00:30:00Z'),
+        }, currentPolicy)
+        expect(prior?.id).toBeTruthy()
+      }
+      const chooseActivity = vi.fn<NonNullable<AuthorResearchOptions['chooseActivity']>>(async () => {
+        if (policyState === 'exhausted') return '{"action":"rest"}'
+        if (policyState === 'revoked') currentPolicy.enabled = false
+        return '{"action":"mail","text":"今天想听你聊聊最近在写什么。"}'
+      })
+      const proactiveMessage = vi.fn<NonNullable<AuthorResearchOptions['proactiveMessage']>>((input) =>
+        conversation.appendProactive({ ...input, evidence: [] }, currentPolicy)?.id)
+      const proactiveMessageCommitted = vi.fn()
+      const { service, summarize, reflect } = enableChoiceRound({
+        chooseActivity, hasLocalStudy: () => false, proactiveMessage, proactiveMessageCommitted,
+        canSendProactiveMessage: () => conversation.canAppendProactive('Asia/Shanghai', currentPolicy),
+      }, { dailyModelCalls: 1 })
+      const wake = service.wake({ requestId: 'mail-no-network' })
+      expect(wake.status).toBe('started')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(search).not.toHaveBeenCalled()
+      expect(read).not.toHaveBeenCalled()
+      expect(summarize).not.toHaveBeenCalled()
+      expect(service.autonomyState().used).toMatchObject({ tasks: 1, modelCalls: 1 })
+      const detail = service.activityDetail(wake.activityId!)!
+      if (policyState === 'exhausted') {
+        expect(chooseActivity).toHaveBeenCalledWith(expect.objectContaining({ choices: ['rest'] }), expect.any(AbortSignal))
+        expect(detail).toMatchObject({ status: 'skipped', code: 'author_chose_rest' })
+      } else {
+        expect(chooseActivity).toHaveBeenCalledWith(expect.objectContaining({ choices: ['mail', 'rest'] }), expect.any(AbortSignal))
+      }
+      expect(reflect).not.toHaveBeenCalled()
+      if (policyState === 'allowed') {
+        expect(proactiveMessage).toHaveBeenCalledOnce()
+        expect(proactiveMessageCommitted).toHaveBeenCalledOnce()
+        expect(conversation.page().events).toMatchObject([{ activityId: wake.activityId, evidence: [] }])
+        expect(detail).toMatchObject({ kind: 'mail', status: 'completed' })
+      } else {
+        expect(proactiveMessage).not.toHaveBeenCalled()
+        expect(proactiveMessageCommitted).not.toHaveBeenCalled()
+        expect(conversation.page().events.some(event => event.activityId === wake.activityId)).toBe(false)
+        if (policyState === 'revoked') expect(detail).toMatchObject({ kind: 'mail', status: 'skipped', code: 'proactive_mail_unavailable' })
+      }
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not browse when the model picks an unavailable action outside the activity window', async () => {
+    vi.useFakeTimers()
+    try {
+      const chooseActivity = vi.fn(async () => '{"action":"web"}')
+      const proactiveMessage = vi.fn()
+      const { service, localStudy, reflect } = enableChoiceRound({ chooseActivity, hasLocalStudy: () => false, proactiveMessage })
+      vi.setSystemTime(new Date('2026-07-02T17:00:00Z'))
+      const wake = service.wake({ requestId: 'outside-manual-proactive', outsideWindow: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(chooseActivity).toHaveBeenCalledWith(expect.objectContaining({ choices: ['reflection', 'rest'] }), expect.any(AbortSignal))
+      expect(localStudy).not.toHaveBeenCalled()
+      expect(reflect).not.toHaveBeenCalled()
+      expect(search).not.toHaveBeenCalled()
+      expect(proactiveMessage).not.toHaveBeenCalled()
+      expect(service.activityDetail(wake.activityId!)).toMatchObject({ status: 'skipped', code: 'activity_choice_unavailable' })
     } finally { vi.useRealTimers() }
   })
 

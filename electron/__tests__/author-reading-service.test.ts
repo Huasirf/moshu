@@ -9,6 +9,7 @@ import { AuthorGrowthRepository } from '../repositories/author-growth-repository
 import { AuthorMemoryRepository, readStyleEvidence } from '../repositories/author-memory-repository'
 import { AuthorJobRepository } from '../repositories/author-job-repository'
 import { AuthorReadingService } from '../services/author-reading-service'
+import { indexReadingSource } from '../services/author-reading-source'
 import { AuthorLearningPolicy } from '../services/author-learning-policy'
 import { AuthorScenePlanning } from '../services/author-scene-planning'
 import { AuthorExperienceGrowthService } from '../services/author-experience-growth'
@@ -79,6 +80,51 @@ describe('sequential author study and experience', () => {
   function input(sourceId: string, requestId: string) {
     return { sourceId, requestId, expectedRevision: repository.source(sourceId).revision }
   }
+
+  it('keeps an older book’s reading index when extending a selected range', async () => {
+    const path = join(directory, 'repeated.txt')
+    const fixture = '第一章 门外\n第一章 门外小张跑过长街。\n第二章 落雨\n路上行人撑伞。'
+    await writeFile(path, fixture)
+    const index = await indexReadingSource(path, undefined, { preserveChapterBreaks: true })
+    const sourceId = repository.enroll(index, { token: '', startOrdinal: 1, endOrdinal: 2, usage: 'private' })
+    const preview = await service.preview(path, 100)
+    expect(preview.chapters.map(chapter => chapter.endOrdinal)).toEqual([1, 2, 3])
+    expect(service.enroll({ token: preview.token, startOrdinal: 1, endOrdinal: 3, usage: 'private', extend: true }, 100))
+      .toBe(sourceId)
+    expect(repository.source(sourceId).endOrdinal).toBe(3)
+    await service.step(input(sourceId, 'legacy-index-first'))
+    expect(JSON.parse(model.mock.calls[0][1]).text).toBe('第一章 门外\n')
+    await service.step(input(sourceId, 'legacy-index-second'))
+    expect(JSON.parse(model.mock.calls[1][1]).text).toBe('第一章 门外小张跑过长街。\n')
+  })
+
+  it('counts real chapters in a new trial plan when the export repeats their headings', async () => {
+    const path = join(directory, 'twelve-chapters.txt')
+    const chapters = Array.from({ length: 13 }, (_, i) => {
+      const title = `第${i + 1}章 结伴而行`
+      return `${title}\n\n${title}他们沿着城墙往前走。\n`
+    })
+    await writeFile(path, '整理者留下一段前言。\n' + chapters.join('\n'))
+    const preview = await service.preview(path, 100)
+    expect(preview.chapters).toHaveLength(14)
+    const sourceId = service.enroll({ token: preview.token, startOrdinal: 1, endOrdinal: 14, usage: 'private' }, 100)
+    const plan = service.createPlan({ sourceId, kind: 'trial12' })
+    expect(plan.targetOrdinal).toBe(13)
+    model.mockImplementation(async (_instruction, payload) => JSON.stringify(windowCoverage(payload)))
+    expect(await service.studyPlan(plan.id, new AbortController().signal)).toMatchObject({ status: 'completed', progressOrdinal: 13 })
+    expect(model).toHaveBeenCalledTimes(13)
+    expect(JSON.stringify(model.mock.calls.map(args => JSON.parse(args[1])))).not.toContain('第13章')
+  })
+
+  it('rolls back enrollment if the source binding cannot be saved', async () => {
+    service.close()
+    service = new AuthorReadingService(repository, join(directory, 'missing-folder', 'paths.json'), model)
+    const path = join(directory, 'draft.txt')
+    await writeFile(path, content)
+    const preview = await service.preview(path, 100)
+    expect(() => service.enroll({ token: preview.token, startOrdinal: 1, endOrdinal: 3, usage: 'private' }, 100)).toThrow()
+    expect(service.list()).toEqual([])
+  })
 
   it('withholds future text in actual reader inputs, advances with no notes and preserves a later revised judgment', async () => {
     const { id } = await libraryBook('writing')
@@ -675,6 +721,60 @@ describe('sequential author study and experience', () => {
       await unlink(preview.stagePath)
       await rmdir(preview.stagingDirectory)
     }
+  })
+
+  it('lets the owner explicitly add a removed TXT as a new record without restoring older notes from backups', async () => {
+    new AuthorJobRepository(db)
+    const { id: oldId, path } = await libraryBook('writing')
+    model.mockResolvedValueOnce(question)
+    await service.step(input(oldId, 'removed-first'))
+    const oldNoteId = repository.notes(oldId)[0].id
+    const oldBackup = join(directory, 'before-removal.sqlite')
+    await createAuthorBackup(db, oldBackup)
+    const legacyBackup = new Database(oldBackup)
+    try { legacyBackup.exec('ALTER TABLE author_reading_restrictions DROP COLUMN reenrolledSourceId') }
+    finally { legacyBackup.close() }
+    const stale = await service.preview(path, 100)
+    service.remove(input(oldId, 'forgotten'))
+    expect(() => service.enroll({ token: stale.token, startOrdinal: 1, endOrdinal: 3,
+      usage: 'private', reenrollRemoved: true }, 100)).toThrow('AUTHOR_READING_PREVIEW_EXPIRED')
+
+    const preview = await service.preview(path, 100)
+    expect(preview.previouslyRemoved).toBe(true)
+    const draft = { token: preview.token, startOrdinal: 1, endOrdinal: 3, usage: 'writing' as const }
+    expect(() => service.enroll(draft, 100)).toThrow('AUTHOR_READING_SOURCE_REMOVED')
+    const newId = service.enroll({ ...draft, reenrollRemoved: true }, 100)
+    expect(newId).not.toBe(oldId)
+    expect(repository.list()).toMatchObject([{ id: newId, nextOrdinal: 1 }])
+    expect(repository.notes(newId)).toEqual([])
+    expect(repository.note(oldNoteId)).toBeUndefined()
+    expect((await service.preview(path, 100)).previouslyRemoved).toBeUndefined()
+    await service.step(input(newId, 'enrolled-again-first'))
+    const newBackup = join(directory, 'after-reenrollment.sqlite')
+    await createAuthorBackup(db, newBackup)
+    service.setUsage({ ...input(newId, 'reduce-new-record-scope'), usage: 'private' })
+
+    async function inspectBackup(backup: string, check: (library: AuthorExperienceRepository) => void) {
+      const restored = await prepareAuthorRestore(db, { sourcePath: backup, stagingDirectory: directory })
+      try {
+        const stage = new Database(restored.stagePath)
+        try { check(new AuthorExperienceRepository(stage)) }
+        finally { stage.close() }
+      } finally {
+        await unlink(restored.stagePath)
+        await rmdir(restored.stagingDirectory)
+      }
+    }
+    await inspectBackup(oldBackup, library => {
+      expect(library.list()).toEqual([])
+      expect(library.note(oldNoteId)).toBeUndefined()
+    })
+    await inspectBackup(newBackup, library => {
+      expect(library.list()).toMatchObject([{ id: newId, nextOrdinal: 2, usage: 'private' }])
+      expect(library.note(oldNoteId)).toBeUndefined()
+    })
+    service.remove(input(newId, 'forgotten-again'))
+    await inspectBackup(newBackup, library => expect(library.list()).toEqual([]))
   })
 
   it('keeps a paused plan paused when its in-flight model call is aborted and never regresses a completed plan', async () => {

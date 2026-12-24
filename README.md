@@ -109,6 +109,4 @@ node --test author-core/server.test.mjs author-core/read.test.mjs author-core/bl
 
 墨枢由 Huasirf 在 zhangzhuowei/vela 的基础上开发，原始项目由 heider-x 创建。各项目的代码版权归各自作者和贡献者所有。墨枢依据 GPL-3.0 发布。[原始 Vela](https://github.com/heider-x/vela) · [直接上游](https://github.com/zhangzhuowei/vela) · [GPL-3.0](LICENSE)
 
-人格作者的住所插画来自大肥鱼项目，使用随素材附带的 MIT 许可。[素材许可](public/author-home/LICENSE.txt)
-
 墨枢的问题和功能建议可以提交到本仓库。[GitHub Issues](https://github.com/Huasirf/moshu/issues)

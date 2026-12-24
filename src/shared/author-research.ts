@@ -12,6 +12,8 @@ export const AUTONOMOUS_RESEARCH_LIMITS = {
   queriesPerMonth: 60,
 } as const
 
+export const AUTHOR_AUTONOMY_QUOTA_MAX = 1000
+
 export interface ResearchScheduleDraft {
   id?: string
   expectedRevision?: number
@@ -151,7 +153,7 @@ export type AuthorActivityKind = 'reading' | 'web' | 'bilibili' | 'reflection' |
 export type AuthorActivityTrigger = 'manual' | 'schedule' | 'free' | 'author'
 export type AuthorActivityStatus = ResearchReceipt['status']
 
-export type AuthorFreeActivityAction = 'reading' | 'bilibili' | 'web' | 'reflection' | 'writing' | 'rest'
+export type AuthorFreeActivityAction = 'reading' | 'bilibili' | 'web' | 'reflection' | 'writing' | 'mail' | 'rest'
 
 export interface AuthorFreeActivityChoiceInput {
   choices: AuthorFreeActivityAction[]

@@ -39,7 +39,7 @@ function cutOffset(text: string) {
   return endsInHighSurrogate ? unitMax - 1 : unitMax
 }
 
-function indexCollector() {
+function indexCollector(preserveChapterBreaks: boolean) {
   const units: AuthorReadingUnit[] = []
   let buffer = ''
   let tail = ''
@@ -49,6 +49,7 @@ function indexCollector() {
   let chapterOrdinal = 1
   let chapterStart = 0
   let title = '正文'
+  let headingOnly = false
 
   function emit(length: number) {
     if (!length) return
@@ -73,12 +74,22 @@ function indexCollector() {
   function acceptLine(line: string) {
     const heading = line.trim()
     if (CHAPTER_PATTERNS.some(pattern => pattern.test(heading))) {
+      // Some exports repeat the title at the beginning of the first body line.
+      // Keep the raw line for evidence offsets, but do not start a second chapter.
+      if (!preserveChapterBreaks && headingOnly && heading.startsWith(title)) {
+        headingOnly = heading === title
+        append(line)
+        return
+      }
       if (offset > chapterStart || /\S/u.test(buffer)) {
         emit(buffer.length)
         chapterStart = offset
         chapterOrdinal++
       }
       title = heading
+      headingOnly = true
+    } else if (heading) {
+      headingOnly = false
     }
     append(line)
   }
@@ -92,7 +103,10 @@ function indexCollector() {
         const newline = text.indexOf('\n', start)
         const end = newline < 0 ? text.length : newline + 1
         const piece = text.slice(start, end)
-        if (longLine || piece.length > maxHeadingLength) append(piece)
+        if (longLine || piece.length > maxHeadingLength) {
+          if (/\S/u.test(piece)) headingOnly = false
+          append(piece)
+        }
         else if (newline < 0) tail = piece
         else acceptLine(piece)
         longLine = newline < 0 && !tail
@@ -121,8 +135,9 @@ async function scanReadingSource<T>(filePath: string, collect: () => {
   }
 }
 
-export async function indexReadingSource(filePath: string, signal?: AbortSignal): Promise<AuthorReadingIndex> {
-  const { sha256, result } = await scanReadingSource(filePath, indexCollector, signal)
+export async function indexReadingSource(filePath: string, signal?: AbortSignal,
+  { preserveChapterBreaks = false } = {}): Promise<AuthorReadingIndex> {
+  const { sha256, result } = await scanReadingSource(filePath, () => indexCollector(preserveChapterBreaks), signal)
   return { title: basename(filePath), sha256, units: result }
 }
 

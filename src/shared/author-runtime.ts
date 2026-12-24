@@ -1,10 +1,14 @@
 export type AuthorWebAccess = 'off' | 'link_only' | 'search' | 'scheduled'
+export type AuthorConversationWebAccess = Exclude<AuthorWebAccess, 'scheduled'>
 export type AuthorRuntimeSource = 'web' | 'bilibili'
 export type AuthorSearchProvider = 'auto' | 'bocha' | 'brave'
 
 export interface AuthorRuntimeSettings {
   revision: number
   webAccess: AuthorWebAccess
+  /** Access granted to the author's foreground conversation. Disabled for legacy configs. */
+  conversationWebAccess?: AuthorConversationWebAccess
+  conversationOutsideWindow?: boolean
   sources: AuthorRuntimeSource[]
   dailyLimit: number
   maxQueries: number
@@ -52,6 +56,8 @@ export interface AuthorRuntimeActivity {
   readCount: number
   unreadCount: number
   researchRunId?: string | null
+  conversationJobId?: string | null
+  stepKey?: string | null
 }
 
 export const AUTHOR_RUNTIME_LIMITS = {

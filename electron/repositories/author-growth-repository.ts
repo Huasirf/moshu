@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
 import type { AuthorGrowthObservation, AuthorGrowthProfile, AuthorGrowthState } from '../../src/shared/author-growth'
+import { authorProactiveUsage } from './author-conversation-repository'
 
 const defaults: AuthorGrowthProfile = {
   revision: 0,
@@ -114,16 +115,17 @@ export class AuthorGrowthRepository {
       .run(Date.now(), this.authorId, id)
   }
 
-  record(observation: AuthorGrowthObservation, timeZone: string, at = Date.now(), sourceKeys = observation.referenceIds) {
+  record(observation: AuthorGrowthObservation, timeZone: string, at = Date.now(), sourceKeys = observation.referenceIds,
+    options?: { suppressMail: true }) {
     const { diaryEnabled, mailEnabled, proactiveDailyLimit = 2, proactiveQuietHours = 6 } = this.profile()
-    if ((!diaryEnabled && !mailEnabled) || (!observation.referenceIds.length && !observation.experienceEvidence?.length) || !sourceKeys.length) return
+    const mayNotify = mailEnabled && !options?.suppressMail
+    if ((!diaryEnabled && !mayNotify) || (!observation.referenceIds.length && !observation.experienceEvidence?.length) || !sourceKeys.length) return
     const ids = [...new Set(sourceKeys)].sort()
     const id = createHash('sha256').update(JSON.stringify([this.authorId, ids])).digest('hex')
     const day = localDay(timeZone, at)
     return this.db.transaction(() => {
-      const sent = this.db.prepare(`SELECT count(CASE WHEN day = ? THEN 1 END) AS today, max(at) AS latest
-        FROM author_growth_observations WHERE authorId = ? AND notified = 1`).get(day, this.authorId) as { today: number; latest: number | null }
-      const notify = mailEnabled && sent.today < proactiveDailyLimit &&
+      const sent = authorProactiveUsage(this.db, this.authorId, day)
+      const notify = mayNotify && sent.today < proactiveDailyLimit &&
         (sent.latest === null || at - sent.latest >= proactiveQuietHours * 3_600_000)
       const inserted = this.db.prepare(`INSERT OR IGNORE INTO author_growth_observations
         (id, authorId, day, at, diary, notified, content) VALUES (?, ?, ?, ?, ?, ?, ?)`)

@@ -47,15 +47,23 @@ type PublicVideoSample = {
   fragments: Array<{ locator: string; text: string }>
 }
 type SelectedVideo = ReturnType<typeof selectBilibiliVideos>[number]
-type FreeStudyAction = Exclude<AuthorFreeActivityAction, 'rest'>
+type FreeStudyAction = Exclude<AuthorFreeActivityAction, 'rest' | 'mail'>
+type FreeActivityFallback = FreeStudyAction | 'rest'
+type FreeActivityChoice = { action: 'mail'; text: string } | { action: FreeActivityFallback }
 
 export interface AuthorResearchOptions {
   canSummarize?: () => boolean
   summarizerModel?: () => string | null | undefined
-  summarize?: (input: { topic: string; sources: StudySource[] }, signal: AbortSignal) => Promise<string>
+  summarize?: (input: { topic: string; sources: StudySource[]; proactive?: true }, signal: AbortSignal) => Promise<string>
   reflect?: (input: { topic: string }, signal: AbortSignal) => Promise<string>
   chooseActivity?: (input: AuthorFreeActivityChoiceInput, signal: AbortSignal) => Promise<string>
-  saveFindings?: (topic: string, findings: ResearchFinding[], activityId?: string) => string[]
+  saveFindings?: (topic: string, findings: ResearchFinding[], activityId?: string,
+    delivery?: { suppressLegacyMail: true }) => string[]
+  canSendProactiveMessage?: () => boolean
+  proactiveMessage?: (input: {
+    activityId: string; topic: string; timeZone: string; text: string; evidence?: ResearchFinding; referenceIds: string[]
+  }) => string | undefined
+  proactiveMessageCommitted?: (eventId: string) => void
   reference?: (id: string) => { title: string; source?: string; abstract: string; locator?: string; status: string } | null | undefined
   readingNote?: (id: string) => ExperienceNote | undefined
   readVideoSubtitles?: (input: BilibiliSubtitleInput, useAccount: boolean, signal: AbortSignal) => Promise<BilibiliSubtitleResult>
@@ -95,15 +103,25 @@ const isBilibiliEvidence = (kind: string): kind is NonNullable<ResearchFinding['
   kind === 'bilibili_frame' || kind === 'bilibili_audio'
 const isAudienceEvidence = (kind?: string) => kind === 'bilibili_danmaku' || kind === 'bilibili_hot_comment'
 const freeActionLabels: Record<AuthorFreeActivityAction, string> = {
-  reading: '读书', bilibili: '看视频', web: '查网页', reflection: '反思', writing: '写一段样章', rest: '休息',
+  reading: '读书', bilibili: '看视频', web: '查网页', reflection: '反思', writing: '写一段样章', mail: '写给你的消息', rest: '休息',
 }
 
-function parseFreeActivityChoice(text: string, choices: AuthorFreeActivityAction[]) {
-  if (typeof text !== 'string' || text.length > 300) return undefined
+function proactiveText(value: unknown) {
+  return typeof value === 'string' && value.length <= 700 &&
+    !hasControlCharacter(value) && !/(?:https?|file):\/\//iu.test(value) ? publicText(value, 700) : ''
+}
+
+function parseFreeActivityChoice(text: string, choices: AuthorFreeActivityAction[]): FreeActivityChoice | undefined {
+  if (typeof text !== 'string' || text.length > 1200) return undefined
   try {
     const value: unknown = JSON.parse(text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, ''))
-    if (!value || typeof value !== 'object' || Object.keys(value).length !== 1 || !('action' in value)) return undefined
-    return choices.find(choice => choice === value.action)
+    if (!value || typeof value !== 'object' || !('action' in value)) return undefined
+    const action = choices.find(choice => choice === value.action)
+    if (action === 'mail' && 'text' in value && Object.keys(value).length === 2) {
+      const message = proactiveText(value.text)
+      return message ? { action, text: message } : undefined
+    }
+    return action && action !== 'mail' && Object.keys(value).length === 1 ? { action } : undefined
   } catch { return undefined }
 }
 
@@ -153,15 +171,16 @@ function sourceUrl(raw: string) {
   return url.href
 }
 
-function readFindings(text: string, _evidence: ObservedSource[]): ResearchFinding[] {
-  let parsed: { findings?: unknown }
+function readSummary(text: string, allEvidence: ObservedSource[]) {
+  let parsed: { findings?: unknown; outreach?: { kind?: unknown; findingIndex?: unknown; text?: unknown } }
   try { parsed = JSON.parse(text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, '')) }
   catch { throw new Error('AUTHOR_RESEARCH_INVALID_SUMMARY') }
   if (!Array.isArray(parsed?.findings) || parsed.findings.length > 3) {
     throw new Error('AUTHOR_RESEARCH_INVALID_SUMMARY')
   }
-  return parsed.findings.flatMap(item => {
-    const source = _evidence.find(entry => entry.sourceId === item?.sourceId)
+  let outreach: { text: string; evidence: ResearchFinding } | undefined
+  const findings = parsed.findings.flatMap((item, index): ResearchFinding[] => {
+    const source = allEvidence.find(entry => entry.sourceId === item?.sourceId)
     const observation: unknown = item?.observation
     const writingUse: unknown = item?.writingUse ?? ''
     if (!source || typeof observation !== 'string' || typeof writingUse !== 'string' ||
@@ -198,7 +217,7 @@ function readFindings(text: string, _evidence: ObservedSource[]): ResearchFindin
       ordinal: 1, chapterTitle: '', start: quoteOffset, end: quoteOffset + quote.length,
       startLine: lineStart, endLine: lineStart + (quote.match(/\n/g)?.length ?? 0), quote,
     } : undefined
-    return [{ sourceId, sourceUrl, locator, coverage,
+    const finding: ResearchFinding = { sourceId, sourceUrl, locator, coverage,
       observation: audience ? (evidenceKind === 'bilibili_danmaku' ? '弹幕观感：' : '热评观感：') + recordedObservation :
         recordedObservation, evidenceVerified,
       ...(evidenceKind ? { evidenceKind } : {}),
@@ -207,8 +226,15 @@ function readFindings(text: string, _evidence: ObservedSource[]): ResearchFindin
       ...(craftEvidence ? { craftEvidence } : {}),
       ...(groundedQuestion ? { question: groundedQuestion } : {}),
       ...(reportNext ? { reportNext } : {}),
-      ...(!audience && writingUse.trim() ? { writingUse: writingUse.trim() } : {}) }]
+      ...(!audience && writingUse.trim() ? { writingUse: writingUse.trim() } : {}) }
+    const selection = parsed.outreach
+    if (evidenceVerified && selection?.kind === 'share' && selection.findingIndex === index) {
+      const message = proactiveText(selection.text)
+      if (message) outreach = { text: message, evidence: finding }
+    }
+    return [finding]
   })
+  return { findings, outreach }
 }
 
 export class AuthorResearchService {
@@ -334,7 +360,7 @@ export class AuthorResearchService {
     return this.tryFreeActivity(timeSlot(Date.now(), settings.timeZone), id, input)
   }
 
-  private async summarize(id: string, topic: string, observed: ObservedSource[], signal: AbortSignal) {
+  private async summarize(id: string, topic: string, observed: ObservedSource[], signal: AbortSignal, proactive = false) {
     const grouped = new Map<string, ObservedSource[]>()
     for (const item of observed) {
       const url = item.visitUrl ?? item.sourceUrl
@@ -363,7 +389,9 @@ export class AuthorResearchService {
     const reply = await this.options.summarize!({
       topic,
       sources: observed.map(({ sourceUrl: _url, visitUrl: _visit, ...item }) => item),
+      ...(proactive ? { proactive: true } : {}),
     }, signal)
+    signal.throwIfAborted()
     record('returned')
     return reply
   }
@@ -901,7 +929,7 @@ export class AuthorResearchService {
         }
         const text = await this.summarize(id, topic, observed, signal)
         checkPolicy()
-        const findings = readFindings(text, observed)
+        const { findings } = readSummary(text, observed)
         this.db.transaction(() => {
           if (findings.length) {
             for (const ref of this.options.saveFindings!(topic, findings, id)) refs.add(ref)
@@ -1048,22 +1076,26 @@ export class AuthorResearchService {
       source = eligibleSources.reduce((oldest, candidate) => recency(candidate) < recency(oldest) ? candidate : oldest,
         queuedVideo ? 'bilibili' : source)
     }
-    const kind = source ?? (canReflect ? 'reflection' : null)
+    const topic = wake?.topic ?? this.pickFreeInterest(interests)
+    const activityId = wakeId ?? randomUUID()
+    const proactiveChoice = Boolean(this.options.proactiveMessage && this.options.chooseActivity &&
+      wake?.trigger !== 'schedule' && wake?.mode !== 'reflection')
+    const canMail = proactiveChoice && this.options.canSendProactiveMessage?.() === true
+    const modelCallsRemaining = policy.dailyModelCalls - used.modelCalls
+    const localFallback = canRead ? 'reading' : canReflect ? 'reflection' : null
+    const choices: AuthorFreeActivityAction[] = this.options.chooseActivity &&
+      (proactiveChoice || !wakeId && eligibleSources.length > 1) && modelCallsRemaining >= 2
+      ? this.availableFreeChoices(eligibleSources, canReflect, queuedVideo, settings, proactiveChoice, canMail)
+      : proactiveChoice && modelCallsRemaining === 1 ? (canMail ? ['mail', 'rest'] : ['rest']) : []
+    const choosing = choices.length > 0
+    const kind = choosing ? 'reflection' : proactiveChoice ? localFallback : source ?? (canReflect ? 'reflection' : null)
     if (!kind) {
       if (!wakeId) this.activityStore.defer(now + authorActivityInterval)
       return { status: 'unavailable', code: 'no_eligible_source' }
     }
-
-    const topic = wake?.topic ?? this.pickFreeInterest(interests)
-    const activityId = wakeId ?? randomUUID()
-    const choices = !wakeId && this.options.chooseActivity && eligibleSources.length > 1 &&
-      policy.dailyModelCalls - used.modelCalls >= 2
-      ? this.availableFreeChoices(eligibleSources, canReflect, queuedVideo, settings) : []
-    const choosing = choices.length > 0
-    const fallback = choosing && !choices.includes(kind) ? choices[0] as FreeStudyAction : kind
     if (!this.db.transaction(() => {
       if (!this.activityStore.reserve(activityId + ':task', 'tasks', slot.day, now, policy.dailyTasks)) return false
-      this.activityStore.begin({ id: activityId, at: now, kind: choosing ? 'reflection' : kind,
+      this.activityStore.begin({ id: activityId, at: now, kind,
         trigger: wakeId ? wake?.trigger ?? 'manual' : 'free', title: choosing ? '选择本轮活动' : kind === 'reading' ? '自主续读' : topic })
       if (policy.enabled) this.activityStore.defer(now + authorActivityInterval)
       return true
@@ -1071,10 +1103,14 @@ export class AuthorResearchService {
     const started: AuthorWakeResult = { status: 'started', activityId }
     this.freeActivityId = activityId
     if (choosing) {
+      const preferred = source ?? 'reflection'
+      const firstStudyAction = choices.find((action): action is FreeStudyAction => action !== 'mail' && action !== 'rest')
+      const legacyFallback = choices.includes(preferred) ? preferred : firstStudyAction ?? 'rest'
+      const fallback = proactiveChoice ? 'rest' : legacyFallback
       this.chooseFreeActivity(activityId, slot, fallback, queuedVideo, settings, policy, {
         choices, topic: publicText(topic, 180) || '日常生活观察',
         interests: [...new Set(interests.map(item => publicText(item, 120)).filter(Boolean))],
-      }, topic)
+      }, topic, outsideWindow)
     } else {
       this.runFreeActivity(activityId, slot, kind, topic, policy, queuedVideo, outsideWindow)
     }
@@ -1083,7 +1119,7 @@ export class AuthorResearchService {
 
   private availableFreeChoices(
     sources: Array<Exclude<FreeStudyAction, 'reflection'>>, canReflect: boolean, queuedVideo: string | undefined,
-    settings: ReturnType<AuthorRuntimeService['settings']>,
+    settings: ReturnType<AuthorRuntimeService['settings']>, proactive: boolean, canMail: boolean,
   ): AuthorFreeActivityAction[] {
     const { queriesToday, queriesThisMonth } = this.runtime.autonomousBudget(settings)
     const canSearch = queriesToday < AUTONOMOUS_RESEARCH_LIMITS.queriesPerDay &&
@@ -1095,17 +1131,19 @@ export class AuthorResearchService {
       return canReadNetwork && (Boolean(queuedVideo) || canSearch ||
         settings.webAccess === 'scheduled' && Boolean(this.options.canDiscoverVideos?.()))
     })
-    if (choices.length < 2) return []
+    if (!proactive && choices.length < 2) return []
     if (canReflect) choices.push('reflection')
     if (this.options.proposeWork && canReflect) choices.push('writing')
+    if (canMail) choices.push('mail')
+    if (!choices.length) return []
     choices.push('rest')
     return choices
   }
 
   private chooseFreeActivity(
-    id: string, slot: { day: string; time: string }, fallback: FreeStudyAction, queuedVideo: string | undefined,
+    id: string, slot: { day: string; time: string }, fallback: FreeActivityFallback, queuedVideo: string | undefined,
     settings: ReturnType<AuthorRuntimeService['settings']>, policy: AuthorAutonomyState['policy'],
-    input: AuthorFreeActivityChoiceInput, topic: string,
+    input: AuthorFreeActivityChoiceInput, topic: string, outsideWindow: boolean,
   ) {
     const controller = new AbortController()
     this.active = { id, controller, scheduleId: null, policyRevision: settings.revision, usesBilibiliAccount: false,
@@ -1120,14 +1158,19 @@ export class AuthorResearchService {
       const current = timeSlot(Date.now(), settings.timeZone)
       if (current.day !== slot.day || this.runtime.settings().revision !== settings.revision ||
         this.activityStore.settings().policy.revision !== policy.revision) return 'AUTHOR_RESEARCH_POLICY_CHANGED'
-      return windowIncludes(current.time, settings.windowStart, settings.windowEnd) ? null : 'AUTHOR_RESEARCH_OUTSIDE_WINDOW'
+      return outsideWindow || windowIncludes(current.time, settings.windowStart, settings.windowEnd)
+        ? null : 'AUTHOR_RESEARCH_OUTSIDE_WINDOW'
     }
     const work = async () => {
       let stop = codeForStop()
-      let choice: AuthorFreeActivityAction | undefined
-      let fallbackReason = '使用原有活动顺序'
+      let choice: FreeActivityChoice | undefined
+      const fallbackLabel = this.options.proactiveMessage
+        ? fallback === 'rest' ? '结束本轮' : '仅执行本地活动'
+        : '沿用原有活动顺序'
+      let fallbackReason = '没有可用的选择，' + fallbackLabel
       const operation = id + ':choose-model'
-      if (!stop && this.reserveAutonomy(operation, 'modelCalls', slot.day, Date.now(), policy.dailyModelCalls - 1)) {
+      const reserveForWork = input.choices.some(action => action !== 'mail' && action !== 'rest')
+      if (!stop && this.reserveAutonomy(operation, 'modelCalls', slot.day, Date.now(), policy.dailyModelCalls - Number(reserveForWork))) {
         let dispatched = false
         let abort: (() => void) | undefined
         const interrupted = new Promise<never>((_, reject) => {
@@ -1143,9 +1186,9 @@ export class AuthorResearchService {
             return this.options.chooseActivity!(input, signal)
           })])
           choice = parseFreeActivityChoice(response, input.choices)
-          if (!choice) fallbackReason = '模型未返回可用行动，沿用原有活动顺序'
+          if (!choice) fallbackReason = '模型未返回可用行动，' + fallbackLabel
         } catch {
-          fallbackReason = timeout.aborted ? '模型选择超时，沿用原有活动顺序' : '模型选择失败，沿用原有活动顺序'
+          fallbackReason = (timeout.aborted ? '模型选择超时，' : '模型选择失败，') + fallbackLabel
         } finally {
           if (abort) signal.removeEventListener('abort', abort)
           if (!dispatched) this.activityStore.release(operation)
@@ -1159,17 +1202,31 @@ export class AuthorResearchService {
         this.freeActivityId = undefined
         return
       }
-      if (choice) decide('activity-choice-result', '核心选择' + freeActionLabels[choice])
+      if (choice) decide('activity-choice-result', '核心选择' + freeActionLabels[choice.action])
       else decide('activity-choice-result', fallbackReason)
-      if (choice === 'rest') {
+      if (choice?.action === 'mail') {
+        this.relabelFreeActivity(id, 'mail', '主动来信')
+        const messageId = this.db.transaction(() => {
+          const messageId = this.options.canSendProactiveMessage?.() ? this.options.proactiveMessage?.({
+            activityId: id, text: choice.text, topic: input.topic, timeZone: settings.timeZone, referenceIds: [],
+          }) : undefined
+          if (messageId) this.activityStore.append(id, 'message:' + messageId, { type: 'message', id: messageId })
+          this.activityStore.finish(id, messageId ? 'completed' : 'skipped', messageId ? null : 'proactive_mail_unavailable', Date.now())
+          return messageId
+        }).immediate()
+        this.freeActivityId = undefined
+        if (messageId) this.options.proactiveMessageCommitted?.(messageId)
+        return
+      }
+      const action = choice?.action ?? fallback
+      if (action === 'rest') {
         this.relabelFreeActivity(id, 'reflection', '休息')
-        this.activityStore.finish(id, 'skipped', 'author_chose_rest', Date.now())
+        this.activityStore.finish(id, 'skipped', choice ? 'author_chose_rest' : 'activity_choice_unavailable', Date.now())
         this.freeActivityId = undefined
         return
       }
-      const action = choice ?? fallback
       this.relabelFreeActivity(id, action, action === 'reading' ? '自主续读' : topic)
-      this.runFreeActivity(id, timeSlot(Date.now(), settings.timeZone), action, topic, policy, queuedVideo, false)
+      this.runFreeActivity(id, timeSlot(Date.now(), settings.timeZone), action, topic, policy, queuedVideo, outsideWindow)
     }
     void work().catch(() => {
       if (this.closed || this.active && this.active.id !== id) return
@@ -1179,7 +1236,7 @@ export class AuthorResearchService {
     })
   }
 
-  private relabelFreeActivity(id: string, kind: FreeStudyAction, title: string) {
+  private relabelFreeActivity(id: string, kind: FreeStudyAction | 'mail', title: string) {
     this.db.prepare("UPDATE author_activity_runs SET kind = ?, title = ? WHERE id = ? AND status = 'running'")
       .run(kind, publicText(title, 180) || '已隐藏活动主题', id)
   }
@@ -1437,14 +1494,23 @@ export class AuthorResearchService {
         this.activityStore.finish(activityId, 'skipped', 'model_quota', Date.now())
         return
       }
-      const reply = await this.summarize(activityId, topic, observed, signal)
+      const proactive = !manual && Boolean(this.options.proactiveMessage)
+      const reply = await this.summarize(activityId, topic, observed, signal, proactive)
       check()
-      const findings = readFindings(reply, observed)
-      this.db.transaction(() => {
-        const referenceIds = this.options.saveFindings?.(topic, findings, activityId) ?? []
+      const { findings, outreach } = readSummary(reply, observed)
+      const messageId = this.db.transaction(() => {
+        const referenceIds = (proactive
+          ? this.options.saveFindings?.(topic, findings, activityId, { suppressLegacyMail: true })
+          : this.options.saveFindings?.(topic, findings, activityId)) ?? []
         this.activityStore.append(activityId, 'saved', { type: 'saved', ids: referenceIds, skipped: Math.max(0, observed.length - findings.length) })
+        const messageId = proactive && outreach && this.options.canSendProactiveMessage?.() !== false
+          ? this.options.proactiveMessage?.({ ...outreach, activityId, topic, timeZone: settings.timeZone, referenceIds })
+          : undefined
+        if (messageId) this.activityStore.append(activityId, 'message:' + messageId, { type: 'message', id: messageId })
         this.activityStore.finish(activityId, readCount ? 'completed' : 'partial', null, Date.now())
+        return messageId
       }).immediate()
+      if (messageId) this.options.proactiveMessageCommitted?.(messageId)
     }).catch(error => {
       if (this.closed) return
       const code = error instanceof Error && /^[a-z0-9_]{1,80}$/i.test(error.message) ? error.message : 'research_failed'
